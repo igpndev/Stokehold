@@ -141,10 +141,16 @@ public class BoardGrid
         float scale = Mathf.Min(target / Mathf.Max(widest, 0.0001f), target * 1.5f / Mathf.Max(bounds.size.y, 0.0001f));
         model.transform.localScale = model.transform.localScale * scale;
 
-        // ставим на поверхность доски (после масштабирования пересчитываем границы)
+        // ставим точно в клетку: пивот модели может быть смещён относительно меша
+        // (mill.fbx собран из несведённых объектов), поэтому выравниваем по
+        // фактическим границам: центр по XZ — в центр клетки, низ — на поверхность
+        // доски. Границы пересчитываем после масштабирования.
         bounds = renderers[0].bounds;
         for (int i = 1; i < renderers.Length; i++) bounds.Encapsulate(renderers[i].bounds);
-        model.transform.position += Vector3.up * (basePoint.y - bounds.min.y + 0.002f);
+        model.transform.position += new Vector3(
+            basePoint.x - bounds.center.x,
+            basePoint.y - bounds.min.y + 0.002f,
+            basePoint.z - bounds.center.z);
         return model;
     }
 

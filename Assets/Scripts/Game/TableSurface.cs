@@ -8,7 +8,7 @@ public class TableSurface
     private bool ready;
 
     private const float BoardEdgeMargin = 0.06f; // отступ доски от дальнего края столешницы, м
-    private const float BoardHandGap = 0.05f;    // зазор между доской и дальним краем руки, м
+    private const float BoardHandGap = 0.12f;    // зазор рука↔доска: карта при наведении выдвигается на 0.10 и не должна наезжать на доску
 
     /// <summary>Границы столешницы (по ним считаются размер и раскладка карт).</summary>
     public Bounds TopBounds { get { return topBounds; } }
