@@ -12,7 +12,8 @@ public static class CardFactory
     private const string CardPrefabPath = "Prefabs/Card";
 
     // position — рассчитанная точка на столе (центр карты, базовая позиция).
-    public static GameObject CreateCard(Vector3 position, Vector2 size, Transform parent)
+    // data — какую постройку поставит карта (null — карта-заглушка без данных).
+    public static GameObject CreateCard(Vector3 position, Vector2 size, Transform parent, Stokehold.BuildingData data = null)
     {
         GameObject prefab = Resources.Load<GameObject>(CardPrefabPath);
         if (prefab == null)
@@ -25,6 +26,7 @@ public static class CardFactory
         card.transform.localScale = new Vector3(size.x, size.y, 1f);
 
         card.GetComponent<CardHover>().Init(position, card.transform.Find("Visual"));
+        card.AddComponent<CardInfo>().Data = data;
 
         EnsurePointerRaycaster();
         return card;

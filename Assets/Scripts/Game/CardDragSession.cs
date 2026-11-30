@@ -1,8 +1,10 @@
 using UnityEngine;
+using Stokehold;
 
 // Сессия перетаскивания карты: ведёт карту за курсором по плоскости стола,
-// показывает разметку доски, по отпусканию кнопки ставит здание-заглушку
-// в клетку (или возвращает карту на место, если отпустили мимо доски или клетка занята).
+// показывает разметку доски и подсветку клетки, по отпусканию кнопки ставит
+// здание из BuildingData карты (если энергии хватило) или возвращает карту
+// на место (мимо доски / клетка занята / нет энергии).
 // Единственный экземпляр создаётся лениво при первом перетаскивании.
 public class CardDragSession : MonoBehaviour
 {
@@ -18,6 +20,7 @@ public class CardDragSession : MonoBehaviour
     private CardDrag card;            // карта в руке (null — ничего не тащим)
     private BoardGrid grid;
     private BoardGridView gridView;
+    private TurnSystem turns;
     private Transform buildingParent;
     private Plane tablePlane;
     private Camera cam;
@@ -25,11 +28,13 @@ public class CardDragSession : MonoBehaviour
     private bool dragging;
 
     // Настройка один раз при раскладке карт
-    public void Configure(BoardGrid boardGrid, BoardGridView boardView, float feltTopY, Transform buildingsParent)
+    public void Configure(BoardGrid boardGrid, BoardGridView boardView, float feltTopY,
+                          Transform buildingsParent, TurnSystem turnSystem)
     {
         grid = boardGrid;
         gridView = boardView;
         buildingParent = buildingsParent;
+        turns = turnSystem;
         tablePlane = new Plane(Vector3.up, new Vector3(0f, feltTopY, 0f));
     }
 
@@ -59,6 +64,15 @@ public class CardDragSession : MonoBehaviour
 
             card.SetDragPosition(lastPoint);
 
+            // подсветка клетки под курсором: зелёная — можно ставить, красная — занята
+            if (gridView != null)
+            {
+                Vector2Int hoverCell;
+                gridView.ShowCell(grid != null && grid.TryGetCell(lastPoint, out hoverCell)
+                    ? hoverCell
+                    : (Vector2Int?)null);
+            }
+
             // Отпустил кнопку — сброс карты
             if (mouse.leftButton.wasReleasedThisFrame)
             {
@@ -72,16 +86,32 @@ public class CardDragSession : MonoBehaviour
     {
         if (grid != null && grid.TryGetCell(lastPoint, out Vector2Int index) && !grid.IsOccupied(index))
         {
-            grid.Occupy(index);
-            grid.SpawnBuilding(index, buildingParent);
-            Destroy(card.gameObject); // карта "сыграна"
+            var info = card.GetComponent<CardInfo>();
+            BuildingData data = info != null ? info.Data : null;
+
+            // не хватило энергии на постройку — карта возвращается в руку
+            int cost = data != null ? data.EnergyCost : 0;
+            if (turns != null && !turns.TrySpendEnergy(cost))
+            {
+                card.EndDrag();
+            }
+            else
+            {
+                grid.Place(index, data);
+                grid.SpawnBuilding(index, buildingParent, data);
+                Destroy(card.gameObject); // карта "сыграна"
+            }
         }
         else
         {
             card.EndDrag(); // мимо доски или клетка занята — карта вернётся на своё место
         }
 
-        if (gridView != null) gridView.SetVisible(false);
+        if (gridView != null)
+        {
+            gridView.ShowCell(null);
+            gridView.SetVisible(false);
+        }
         dragging = false;
         card = null;
     }

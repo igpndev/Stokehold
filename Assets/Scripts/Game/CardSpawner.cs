@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
+using Stokehold;
 
 // Раскладывает стартовую руку карт-шаблонов у начала стола.
 // Только оркестрация: поиск стола — TableSurface, создание карт — CardFactory,
@@ -85,22 +86,31 @@ public class CardSpawner : MonoBehaviour
         float cellSize = Mathf.Min(cellByWidth, cellByDepth);
         Bounds boardBounds = surface.GetBoardBounds(cellSize * columns, cellSize * rows);
 
-        // Сетка доски + разметка + общая сессия перетаскивания
+        // Сетка доски + разметка + ход/энергия/очки + общая сессия перетаскивания
         grid = new BoardGrid(boardBounds, columns, rows);
         var gridView = new GameObject("BoardGridVisual").AddComponent<BoardGridView>();
         gridView.transform.SetParent(transform, false);
         gridView.Build(grid);
 
+        var turns = new GameObject("TurnSystem").AddComponent<TurnSystem>();
+        turns.Setup(grid);
+
         var session = CardDragSession.Ensure();
-        session.Configure(grid, gridView, surface.TopBounds.max.y, transform);
+        session.Configure(grid, gridView, surface.TopBounds.max.y, transform, turns);
+
+        // Пока колоды нет: карты получают постройки по кругу из каталога в Resources
+        BuildingData[] catalog = BuildingCatalogAsset.Load();
+        if (catalog.Length == 0)
+            Debug.LogWarning("CardSpawner: каталог построек (Resources/Data/BuildingCatalog) пуст — карты будут без данных.");
 
         List<Transform> cards = new List<Transform>(cardCount);
         float startX = CardsCenter.x - (cardCount - 1) * spacing * 0.5f;
         for (int i = 0; i < cardCount; i++)
         {
             Vector3 position = new Vector3(startX + i * spacing, surface.TopBounds.max.y + 0.005f, z);
-            GameObject card = CardFactory.CreateCard(position, new Vector2(cardWidth, cardHeight), transform);
-            card.name = "CardTemplate" + (i + 1);
+            BuildingData data = catalog.Length > 0 ? catalog[i % catalog.Length] : null;
+            GameObject card = CardFactory.CreateCard(position, new Vector2(cardWidth, cardHeight), transform, data);
+            card.name = (data != null ? "Card_" + data.DisplayName : "CardTemplate") + (i + 1);
 
             // drag&drop: зажать карту — вести за курсором, отпустить на клетке — здание
             var drag = card.GetComponent<CardDrag>();
