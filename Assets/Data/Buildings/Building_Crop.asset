@@ -18,5 +18,12 @@ MonoBehaviour:
   description: Some wheat
   icon: {fileID: 0}
   prefab: {fileID: 919132149155446097, guid: a442daf5e6838f841a6422b228816d22, type: 3}
+  radius: 1
+  radiusShape: 0
+  cooldown: 1
   effects:
-  - {fileID: 11400000, guid: 0f81d7ed1ac1c20499886995f730912a, type: 2}
+  - kind: 1
+    amount: 1
+    scope: 1
+    targetType: 0
+    targetBuilding: {fileID: 0}
