@@ -102,7 +102,7 @@ public class TurnSystem : MonoBehaviour
         textGO.transform.SetParent(canvas.transform, false);
 
         label = textGO.AddComponent<Text>();
-        label.font = LoadBuiltinFont();
+        label.font = BuiltInUiFont.Load();
         label.fontSize = 26;
         label.color = new Color(0.93f, 0.89f, 0.80f);
         label.alignment = TextAnchor.UpperLeft;
@@ -121,16 +121,5 @@ public class TurnSystem : MonoBehaviour
     {
         if (label != null)
             label.text = $"Раунд: {roundsCompleted + 1}   Ход: {turnsTaken + 1}/{TurnsPerRound}   Энергия: {energyLeft}   Очки: {score}";
-    }
-
-    private static Font LoadBuiltinFont()
-    {
-        Font font = null;
-        try { font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf"); } catch { }
-        if (font == null)
-        {
-            try { font = Resources.GetBuiltinResource<Font>("Arial.ttf"); } catch { }
-        }
-        return font;
     }
 }
