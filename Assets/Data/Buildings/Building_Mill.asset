@@ -18,6 +18,7 @@ MonoBehaviour:
   description: A modified windmill for farming
   icon: {fileID: 0}
   prefab: {fileID: 919132149155446097, guid: a442daf5e6838f841a6422b228816d22, type: 3}
+  modelYaw: 180
   radius: 1
   radiusShape: 0
   cooldown: 1

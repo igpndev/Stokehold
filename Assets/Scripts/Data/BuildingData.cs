@@ -13,6 +13,9 @@ namespace Stokehold
         [SerializeField] private Sprite icon;
         [SerializeField] private GameObject prefab;
 
+        [Header("Visual")]
+        [SerializeField] private float modelYaw; // поворот модели вокруг вертикали, градусы (чтобы фронт смотрел на игрока)
+
         [Header("Neighbors")]
         [SerializeField, Min(1)] private int radius = 1;
         [SerializeField] private RadiusShape radiusShape = RadiusShape.Circle;
@@ -29,6 +32,7 @@ namespace Stokehold
         public string Description => description;
         public Sprite Icon => icon;
         public GameObject Prefab => prefab;
+        public float ModelYaw => modelYaw;
         public int Radius => radius;
         public RadiusShape Shape => radiusShape;
         public int Cooldown => cooldown;

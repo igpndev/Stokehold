@@ -126,7 +126,9 @@ public class BoardGrid
     private GameObject SpawnModel(BuildingData data, Vector2Int index, Transform parent)
     {
         Vector3 basePoint = GetCellCenter(index);
-        GameObject model = Object.Instantiate(data.Prefab, basePoint, data.Prefab.transform.rotation, parent);
+        // фронт модели к игроку задаётся в данных постройки (modelYaw)
+        Quaternion rotation = data.Prefab.transform.rotation * Quaternion.Euler(0f, data.ModelYaw, 0f);
+        GameObject model = Object.Instantiate(data.Prefab, basePoint, rotation, parent);
         model.name = data.DisplayName + "_" + index.x + "_" + index.y;
 
         Renderer[] renderers = model.GetComponentsInChildren<Renderer>();
