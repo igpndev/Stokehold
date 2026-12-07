@@ -5,10 +5,10 @@ using UnityEngine.InputSystem;
 using UnityEngine.UI;
 using Stokehold;
 
-// Ходы, раунды и подсчёт очков. Раунд — 7 ходов: ход заканчивается по Space,
-// энергия восстанавливается в начале каждого хода. Очки считаются один раз —
-// в конце раунда, когда закрыт седьмой ход: все постройки на доске срабатывают
-// (с учётом кулдаунов), соседи каждой собираются из BoardGrid.
+// Ходы, раунды и подсчёт очков. В конце каждого хода постройки на доске
+// срабатывают — если подошёл их кулдаун, меряемый в ходах — и приносят очки.
+// Раунд — 7 ходов; ход заканчивается по Space, энергия восстанавливается
+// в начале каждого хода. Соседи постройки собираются из BoardGrid.
 // Рядом с этим компонентом живёт небольшой текстовый индикатор
 // "раунд / ход / энергия / очки".
 public class TurnSystem : MonoBehaviour
@@ -54,24 +54,26 @@ public class TurnSystem : MonoBehaviour
     {
         if (grid == null) return;
 
+        TriggerBuildings();
+
         turnsTaken++;
         totalTurns++;
         if (turnsTaken >= TurnsPerRound)
         {
-            ScoreRound();
             turnsTaken = 0;
             roundsCompleted++;
+            Debug.Log($"Раунд {roundsCompleted} завершён, всего {score} очков.");
         }
 
         energyLeft = EnergyPerTurn; // начинается новый ход
         Refresh();
     }
 
-    // Подсчёт очков за раунд: постройки срабатывают по рядам от ближнего края
-    // (порядок PlacedCells). Кулдаун меряется ХОДАМИ (BuildingData.ShouldTrigger
-    // принимает именно завершённые ходы): здание с кулдауном 3 даёт очки только
-    // когда конец раунда попал на его ход — при 7 ходах в раунде это раунды 2, 5, 8…
-    private void ScoreRound()
+    // Постройки срабатывают в конце каждого хода, по рядам от ближнего края
+    // (порядок PlacedCells). Кулдаун меряется ходами: BuildingData.ShouldTrigger
+    // ждёт число завершённых ходов ДО текущего, поэтому постройка срабатывает,
+    // когда номер хода делится на её кулдаун (кулдаун 3 — на ходах 3, 6, 9…).
+    private void TriggerBuildings()
     {
         int gained = 0;
         var log = new StringBuilder();
@@ -90,7 +92,7 @@ public class TurnSystem : MonoBehaviour
         }
 
         score += gained;
-        Debug.Log($"Раунд {roundsCompleted + 1} завершён: +{gained} очков, всего {score}.{log}");
+        Debug.Log($"Ход {totalTurns + 1}: +{gained} очков, всего {score}.{log}");
     }
 
     // Небольшая надпись в углу экрана; raycast выключен, чтобы не мешать кликам.
