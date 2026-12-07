@@ -18,6 +18,7 @@ public class TurnSystem : MonoBehaviour
 
     private BoardGrid grid;
     private int turnsTaken;       // завершённых ходов в текущем раунде
+    private int totalTurns;       // завершённых ходов за всю партию — по ним считается кулдаун построек
     private int roundsCompleted; // завершённых раундов
     private int score;            // очки за все завершённые раунды
     private int energyLeft;
@@ -54,6 +55,7 @@ public class TurnSystem : MonoBehaviour
         if (grid == null) return;
 
         turnsTaken++;
+        totalTurns++;
         if (turnsTaken >= TurnsPerRound)
         {
             ScoreRound();
@@ -66,8 +68,9 @@ public class TurnSystem : MonoBehaviour
     }
 
     // Подсчёт очков за раунд: постройки срабатывают по рядам от ближнего края
-    // (порядок PlacedCells). Кулдаун считается в раундах: здание с кулдауном 3
-    // срабатывает каждый третий раунд.
+    // (порядок PlacedCells). Кулдаун меряется ХОДАМИ (BuildingData.ShouldTrigger
+    // принимает именно завершённые ходы): здание с кулдауном 3 даёт очки только
+    // когда конец раунда попал на его ход — при 7 ходах в раунде это раунды 2, 5, 8…
     private void ScoreRound()
     {
         int gained = 0;
@@ -76,7 +79,7 @@ public class TurnSystem : MonoBehaviour
         foreach (Vector2Int cell in grid.PlacedCells())
         {
             BuildingData data = grid.GetAt(cell);
-            if (data == null || !data.ShouldTrigger(roundsCompleted)) continue;
+            if (data == null || !data.ShouldTrigger(totalTurns)) continue;
 
             var context = new EffectContext(data, cell, grid.GetNeighbors(data, cell), grid.AllBuildings());
             data.Trigger(context);
