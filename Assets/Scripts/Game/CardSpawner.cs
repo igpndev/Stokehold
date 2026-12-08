@@ -75,6 +75,11 @@ public class CardSpawner : MonoBehaviour
         float spacing = cardWidth * 1.15f;
         float z = Mathf.Max(surface.TopBounds.min.z + cardHeight * 0.65f, CardsCenter.z);
 
+        Vector3 handCenter = new Vector3(CardsCenter.x, surface.TopBounds.max.y + 0.005f, z);
+        Hand hand = new GameObject("Hand").AddComponent<Hand>();
+        hand.transform.SetParent(transform, false);
+        hand.Setup(handCenter, spacing);
+
         // Доска за рукой (где она лежит, считает TableSurface). Клетки квадратные,
         // размер — по более жёсткому из двух ограничений: ширина столешницы или
         // глубина, оставшаяся за рукой.
@@ -96,28 +101,29 @@ public class CardSpawner : MonoBehaviour
         turns.Setup(grid);
 
         var session = CardDragSession.Ensure();
-        session.Configure(grid, gridView, surface.TopBounds.max.y, transform, turns);
+        session.Configure(grid, gridView, surface.TopBounds.max.y, transform, turns, hand);
 
         // Пока колоды нет: карты получают постройки по кругу из каталога в Resources
         BuildingData[] catalog = BuildingCatalogAsset.Load();
         if (catalog.Length == 0)
             Debug.LogWarning("CardSpawner: каталог построек (Resources/Data/BuildingCatalog) пуст — карты будут без данных.");
 
-        List<Transform> cards = new List<Transform>(cardCount);
-        float startX = CardsCenter.x - (cardCount - 1) * spacing * 0.5f;
-        for (int i = 0; i < cardCount; i++)
+        Transform MakeCard(int index)
         {
-            Vector3 position = new Vector3(startX + i * spacing, surface.TopBounds.max.y + 0.005f, z);
-            BuildingData data = catalog.Length > 0 ? catalog[i % catalog.Length] : null;
-            GameObject card = CardFactory.CreateCard(position, new Vector2(cardWidth, cardHeight), transform, data);
-            card.name = (data != null ? "Card_" + data.DisplayName : "CardTemplate") + (i + 1);
+            BuildingData data = catalog.Length >0 ? catalog[index % catalog.Length]: null;
+            GameObject card = CardFactory.CreateCard(handCenter,new Vector2(cardWidth,cardHeight),transform,data);
+            card.name = (data != null? "Card_"+ data.DisplayName:"CardTemplate")+(index + 1);
 
-            // drag&drop: зажать карту — вести за курсором, отпустить на клетке — здание
+            // drag&drop: зажать карту — вести за курсором, отпустить на клетке - здание
             var drag = card.GetComponent<CardDrag>();
-            drag.Init(session, card.GetComponent<CardHover>(), card.transform.Find("Visual"));
-
-            cards.Add(card.transform);
+            drag.Init(session,card.GetComponent<CardHover>(),card.transform.Find("Visual"));
+            hand.AddCard(card.transform);
+            return card.transform;
         }
+        List<Transform> cards = new List<Transform>(cardCount);
+        for (int i = 0; i<cardCount;i++)
+            cards.Add(MakeCard(i));
+
 
         if (appearDuration > 0f)
             StartCoroutine(AppearAnimation(cards));

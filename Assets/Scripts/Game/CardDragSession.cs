@@ -26,16 +26,18 @@ public class CardDragSession : MonoBehaviour
     private Camera cam;
     private Vector3 lastPoint;        // последняя точка курсора на плоскости стола
     private bool dragging;
+    private Hand hand;
 
     // Настройка один раз при раскладке карт
     public void Configure(BoardGrid boardGrid, BoardGridView boardView, float feltTopY,
-                          Transform buildingsParent, TurnSystem turnSystem)
+                          Transform buildingsParent, TurnSystem turnSystem,Hand cardHand)
     {
         grid = boardGrid;
         gridView = boardView;
         buildingParent = buildingsParent;
         turns = turnSystem;
         tablePlane = new Plane(Vector3.up, new Vector3(0f, feltTopY, 0f));
+        hand = cardHand;
     }
 
     public void Begin(CardDrag draggedCard)
@@ -99,6 +101,7 @@ public class CardDragSession : MonoBehaviour
             {
                 grid.Place(index, data);
                 grid.SpawnBuilding(index, buildingParent, data);
+                if (hand != null) hand.RemoveCard(card.transform);
                 Destroy(card.gameObject); // карта "сыграна"
             }
         }
