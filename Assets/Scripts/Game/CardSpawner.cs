@@ -1,11 +1,12 @@
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
-using Stokehold;
+using Stokehold.Core;
 
-// Раскладывает стартовую руку карт-шаблонов у начала стола.
-// Только оркестрация: поиск стола — TableSurface, создание карт — CardFactory,
-// наведение — CardHover. Создаётся из кода (TableTransition), в сцену вешать не нужно.
+// Готовит стол к партии и показывает руку: доска, ходы с колодой и карты у ближнего
+// края стола. Только оркестрация: поиск стола — TableSurface, создание карт — CardFactory,
+// наведение — CardHover, раскладка руки — Hand, правила — TurnSystem.
+// Создаётся из кода (TableTransition), в сцену вешать не нужно.
 public class CardSpawner : MonoBehaviour
 {
     [Header("Стол")]
@@ -18,7 +19,7 @@ public class CardSpawner : MonoBehaviour
     [SerializeField] private float lookAhead = 0.6f;       // насколько глубже в стол смотрит камера (карты уходят вниз кадра)
 
     [Header("Карты")]
-    [SerializeField] private int cardCount = 4;
+    [SerializeField] private int cardCount = 4;              // клеток под карты в руке = размер руки
     [SerializeField] private float appearDuration = 0.3f;  // появление одной карты, сек
     [SerializeField] private float stagger = 0.08f;        // задержка между появлениями, сек
 
@@ -31,7 +32,15 @@ public class CardSpawner : MonoBehaviour
     private BoardGrid grid;
     private bool spawned;
 
-    /// <summary>Стол найден — можно получать точку камеры и спавнить карты.</summary>
+    private CardDragSession session;
+    private Hand hand;
+    private Vector2 cardSize;   // размер карты (ширина, высота), м
+    private Vector3 handCenter; // центр ряда руки
+
+    /// <summary>Сколько карт держим в руке (и клеток под них).</summary>
+    public int HandSize { get { return Mathf.Max(1, cardCount); } }
+
+    /// <summary>Стол найден — можно получать точку камеры и начинать партию.</summary>
     public bool Ready { get { return surface != null; } }
 
     /// <summary>Центр ряда карт на столе.</summary>
@@ -59,7 +68,8 @@ public class CardSpawner : MonoBehaviour
         surface.GetCameraTarget(pitch, distanceScale, lookAhead, out position, out rotation);
     }
 
-    // Раскладываем руку карт. Вызывается после прилёта камеры (или сразу, если камеры нет).
+    // Начало партии за столом: доска, ходы с колодой, первая рука.
+    // Вызывается после прилёта камеры (или сразу, если камеры нет).
     public void SpawnHand()
     {
         if (surface == null)
@@ -70,13 +80,16 @@ public class CardSpawner : MonoBehaviour
         if (spawned) return;
         spawned = true;
 
+        // Клетки руки у ближнего края стола
         float cardWidth = Mathf.Clamp(surface.TopBounds.size.x / 16f, 0.1f, 1.5f); // вдвое мельче привычной
-        float cardHeight = cardWidth * 1.4f;
+        cardSize = new Vector2(cardWidth, cardWidth * 1.4f);
         float spacing = cardWidth * 1.15f;
-        float z = Mathf.Max(surface.TopBounds.min.z + cardHeight * 0.65f, CardsCenter.z);
+        float z = Mathf.Max(surface.TopBounds.min.z + cardSize.y * 0.65f, CardsCenter.z);
+        handCenter = new Vector3(CardsCenter.x, surface.TopBounds.max.y + 0.005f, z);
 
-        Vector3 handCenter = new Vector3(CardsCenter.x, surface.TopBounds.max.y + 0.005f, z);
-        Hand hand = new GameObject("Hand").AddComponent<Hand>();
+        // Раскладкой руки занимается Hand (ветка hand): ряд всегда по центру,
+        // карты плавно съезжаются после добора и розыгрыша
+        hand = new GameObject("Hand").AddComponent<Hand>();
         hand.transform.SetParent(transform, false);
         hand.Setup(handCenter, spacing);
 
@@ -85,47 +98,48 @@ public class CardSpawner : MonoBehaviour
         // глубина, оставшаяся за рукой.
         int columns = Mathf.Max(1, gridColumns);
         int rows = Mathf.Max(1, gridRows);
-        float handBack = z + cardHeight * 0.5f; // дальний край руки
+        float handBack = z + cardSize.y * 0.5f; // дальний край руки
         float cellByWidth = surface.TopBounds.size.x * boardWidthFraction / columns;
         float cellByDepth = surface.GetBoardAvailableDepth(handBack) / rows;
         float cellSize = Mathf.Min(cellByWidth, cellByDepth);
         Bounds boardBounds = surface.GetBoardBounds(cellSize * columns, cellSize * rows);
 
-        // Сетка доски + разметка + ход/энергия/очки + общая сессия перетаскивания
+        // Сетка доски + разметка
         grid = new BoardGrid(boardBounds, columns, rows);
         var gridView = new GameObject("BoardGridVisual").AddComponent<BoardGridView>();
         gridView.transform.SetParent(transform, false);
         gridView.Build(grid);
 
+        // Ходы с колодой: физическая рука повторяет логическую — по событиям TurnSystem
         var turns = new GameObject("TurnSystem").AddComponent<TurnSystem>();
-        turns.Setup(grid);
+        turns.Setup(grid, HandSize);
+        turns.CardsDrawn += ShowCards;
 
-        var session = CardDragSession.Ensure();
+        session = CardDragSession.Ensure();
         session.Configure(grid, gridView, surface.TopBounds.max.y, transform, turns, hand);
 
-        // Пока колоды нет: карты получают постройки по кругу из каталога в Resources
-        BuildingData[] catalog = BuildingCatalogAsset.Load();
-        if (catalog.Length == 0)
-            Debug.LogWarning("CardSpawner: каталог построек (Resources/Data/BuildingCatalog) пуст — карты будут без данных.");
+        turns.Begin(); // первая рука
+    }
 
-        Transform MakeCard(int index)
+    // Добранные карты рождаются в центре руки, и Hand плавно разводит их по местам.
+    private void ShowCards(IReadOnlyList<Card> drawn)
+    {
+        var cards = new List<Transform>(drawn.Count);
+        foreach (Card logical in drawn)
         {
-            BuildingData data = catalog.Length >0 ? catalog[index % catalog.Length]: null;
-            GameObject card = CardFactory.CreateCard(handCenter,new Vector2(cardWidth,cardHeight),transform,data);
-            card.name = (data != null? "Card_"+ data.DisplayName:"CardTemplate")+(index + 1);
+            var building = logical as BuildingCard;
+            GameObject cardObject = CardFactory.CreateCard(handCenter, cardSize, transform, building);
+            if (cardObject == null) break;
+            cardObject.name = (building != null && building.Data != null ? "Card_" + building.Data.DisplayName : "Card") + (hand.Count + 1);
 
-            // drag&drop: зажать карту — вести за курсором, отпустить на клетке - здание
-            var drag = card.GetComponent<CardDrag>();
-            drag.Init(session,card.GetComponent<CardHover>(),card.transform.Find("Visual"));
-            hand.AddCard(card.transform);
-            return card.transform;
+            // drag&drop: зажать карту — вести за курсором, отпустить на клетке — здание
+            cardObject.GetComponent<CardDrag>().Init(session, cardObject.GetComponent<CardHover>(), cardObject.transform.Find("Visual"));
+
+            hand.AddCard(cardObject.transform);
+            cards.Add(cardObject.transform);
         }
-        List<Transform> cards = new List<Transform>(cardCount);
-        for (int i = 0; i<cardCount;i++)
-            cards.Add(MakeCard(i));
 
-
-        if (appearDuration > 0f)
+        if (cards.Count > 0 && appearDuration > 0f)
             StartCoroutine(AppearAnimation(cards));
     }
 

@@ -14,8 +14,8 @@ public static class CardFactory
     private const string CardPrefabPath = "Prefabs/Card";
 
     // position — рассчитанная точка на столе (центр карты, базовая позиция).
-    // data — какую постройку поставит карта (null — карта-заглушка без данных).
-    public static GameObject CreateCard(Vector3 position, Vector2 size, Transform parent, Stokehold.BuildingData data = null)
+    // card — логическая карта колоды: по её данным карта подписывается и ставит постройку.
+    public static GameObject CreateCard(Vector3 position, Vector2 size, Transform parent, BuildingCard card)
     {
         GameObject prefab = Resources.Load<GameObject>(CardPrefabPath);
         if (prefab == null)
@@ -24,15 +24,15 @@ public static class CardFactory
             return null;
         }
 
-        GameObject card = Instantiate(prefab, position, parent);
-        card.transform.localScale = new Vector3(size.x, size.y, 1f);
+        GameObject cardObject = Instantiate(prefab, position, parent);
+        cardObject.transform.localScale = new Vector3(size.x, size.y, 1f);
 
-        card.GetComponent<CardHover>().Init(position, card.transform.Find("Visual"));
-        card.AddComponent<CardInfo>().Data = data;
-        if (data != null) AddFace(card.transform.Find("Visual"), size, data);
+        cardObject.GetComponent<CardHover>().Init(position, cardObject.transform.Find("Visual"));
+        cardObject.AddComponent<CardInfo>().Init(card);
+        if (card != null && card.Data != null) AddFace(cardObject.transform.Find("Visual"), size, card.Data);
 
         EnsurePointerRaycaster();
-        return card;
+        return cardObject;
     }
 
     // Поворот берём из префаба (квад лицом вверх, верх карты — вглубь стола)

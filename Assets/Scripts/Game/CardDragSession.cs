@@ -91,9 +91,9 @@ public class CardDragSession : MonoBehaviour
             var info = card.GetComponent<CardInfo>();
             BuildingData data = info != null ? info.Data : null;
 
-            // не хватило энергии на постройку — карта возвращается в руку
-            int cost = data != null ? data.EnergyCost : 0;
-            if (turns != null && !turns.TrySpendEnergy(cost))
+            // TurnSystem проверяет энергию и отправляет карту в сброс;
+            // не хватило энергии — карта возвращается в руку
+            if (turns != null && !turns.TryPlay(info != null ? info.Card : null, data))
             {
                 card.EndDrag();
             }

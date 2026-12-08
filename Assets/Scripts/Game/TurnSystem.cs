@@ -1,44 +1,75 @@
+using System;
 using System.Collections.Generic;
 using System.Text;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.UI;
 using Stokehold;
+using Stokehold.Core;
 
-// Ходы, раунды и подсчёт очков. В конце каждого хода постройки на доске
-// срабатывают — если подошёл их кулдаун, меряемый в ходах — и приносят очки.
-// Раунд — 7 ходов; ход заканчивается по Space, энергия восстанавливается
-// в начале каждого хода. Соседи постройки собираются из BoardGrid.
-// Рядом с этим компонентом живёт небольшой текстовый индикатор
-// "раунд / ход / энергия / очки".
+// Ходы, раунды, колода и подсчёт очков. В конце каждого хода постройки на доске
+// срабатывают — если подошёл их кулдаун, меряемый в ходах — и приносят очки,
+// после чего рука добирается до полного размера. Раунд — 7 ходов; ход
+// заканчивается по Space, энергия восстанавливается в начале каждого хода.
+// Соседи постройки собираются из BoardGrid. Рядом с этим компонентом живёт
+// небольшой текстовый индикатор "раунд / ход / энергия / очки".
 public class TurnSystem : MonoBehaviour
 {
-    private const int EnergyPerTurn = 3; // сколько энергии (карт) на ход
+    private const int EnergyPerTurn = 3; // сколько энергии на ход
     private const int TurnsPerRound = 7; // ходов в одном раунде
+    private const int CopiesPerBuilding = 2; // сколько копий каждой постройки в стартовой колоде
+
+    /// <summary>Рука дополнилась: добрана пачка карт (начало партии или хода).</summary>
+    public event Action<IReadOnlyList<Card>> CardsDrawn;
 
     private BoardGrid grid;
+    private Deck deck;
+    private int handSize;         // сколько карт держим в руке
     private int turnsTaken;       // завершённых ходов в текущем раунде
     private int totalTurns;       // завершённых ходов за всю партию — по ним считается кулдаун построек
     private int roundsCompleted; // завершённых раундов
-    private int score;            // очки за все завершённые раунды
+    private int score;            // очки за всю партию
     private int energyLeft;
     private Text label;
 
     public int Score { get { return score; } }
 
-    public void Setup(BoardGrid boardGrid)
+    /// <summary>Колода партии: добор, рука, сброс.</summary>
+    public Deck Cards { get { return deck; } }
+
+    // handSize — сколько карт держим в руке; совпадает с числом клеток руки у CardSpawner.
+    public void Setup(BoardGrid boardGrid, int handSize)
     {
         grid = boardGrid;
+        this.handSize = Mathf.Max(1, handSize);
         energyLeft = EnergyPerTurn;
+
+        // колода перемешивается; сид случайный, чтобы каждая партия была другой
+        deck = new Deck(BuildStartingDeck(), Guid.NewGuid().GetHashCode());
+        deck.HandLimit = this.handSize;
+        deck.Shuffle();
+        if (deck.TotalCards == 0)
+            Debug.LogWarning("TurnSystem: каталог построек пуст (Resources/Data/BuildingCatalog) — колода пустая, карт в руке не будет.");
+
         CreateLabel();
         Refresh();
     }
 
-    // Попытка потратить энергию на разыгрывание карты. false — энергии не хватило.
-    public bool TrySpendEnergy(int cost)
+    // Начало партии: первая рука.
+    public void Begin()
     {
+        DrawToFullHand();
+    }
+
+    // Сыграть карту. Проверяет энергию; если хватает — списывает её и отправляет
+    // карту в сброс. false — энергии не хватило, карта остаётся в руке.
+    public bool TryPlay(Card card, BuildingData data)
+    {
+        int cost = data != null ? data.EnergyCost : 0;
         if (cost > energyLeft) return false;
+
         energyLeft -= cost;
+        if (card != null) deck.DiscardFromHand(card);
         Refresh();
         return true;
     }
@@ -49,7 +80,8 @@ public class TurnSystem : MonoBehaviour
             EndTurn();
     }
 
-    // Конец хода. Седьмой ход закрывает раунд — очки считаются только в этот момент.
+    // Конец хода: постройки приносят очки, затем энергия восстанавливается и рука
+    // добирается. Седьмой ход закрывает раунд.
     private void EndTurn()
     {
         if (grid == null) return;
@@ -66,7 +98,38 @@ public class TurnSystem : MonoBehaviour
         }
 
         energyLeft = EnergyPerTurn; // начинается новый ход
+        DrawToFullHand();
         Refresh();
+    }
+
+    // Добор в начале хода: рука заполняется до handSize. Когда добор кончился,
+    // Deck сам перетасовывает сброс обратно в добор.
+    private void DrawToFullHand()
+    {
+        var drawn = new List<Card>();
+        while (deck.Hand.Count < handSize)
+        {
+            Card card = deck.DrawToHand();
+            if (card == null) break; // брать больше нечего
+            drawn.Add(card);
+        }
+
+        if (drawn.Count == 0) return;
+
+        Debug.Log($"Добор: +{drawn.Count} (рука {deck.Hand.Count}, добор {deck.DrawPile.Count}, сброс {deck.DiscardPile.Count})");
+        if (CardsDrawn != null) CardsDrawn(drawn);
+    }
+
+    // Стартовая колода: по CopiesPerBuilding копий каждой постройки из каталога в Resources.
+    private static List<Card> BuildStartingDeck()
+    {
+        var cards = new List<Card>();
+        foreach (BuildingData data in BuildingCatalogAsset.Load())
+        {
+            for (int i = 0; i < CopiesPerBuilding; i++)
+                cards.Add(new BuildingCard(data));
+        }
+        return cards;
     }
 
     // Постройки срабатывают в конце каждого хода, по рядам от ближнего края
