@@ -13,22 +13,33 @@ using Stokehold.Core;
 // заканчивается по Space, энергия восстанавливается в начале каждого хода.
 // Соседи постройки собираются из BoardGrid. Рядом с этим компонентом живёт
 // небольшой текстовый индикатор "раунд / ход / энергия / очки".
+//
+// Пассивки (ветка igpndev) наслаиваются поверх очков построек:
+//   • BuildingTypeBonus и BuildingTypeMultiplier — каждый ход к сработавшей
+//     постройке указанного типа (бонус — добавка, множитель — поверх);
+//   • RoundBonus, BonusPerBuildingOfType, BonusPerDistinctType, RoundMultiplier
+//     — один раз в конце раунда, поверх очков за все ходы раунда;
+//   • ExtraEnergy — прибавка к энергии каждого хода, читается из
+//     PassiveInventory.EnergyBonus (хранится отдельно, не в Effects-цикле).
 public class TurnSystem : MonoBehaviour
 {
-    private const int EnergyPerTurn = 3; // сколько энергии на ход
-    private const int TurnsPerRound = 7; // ходов в одном раунде
+    private const int BaseEnergyPerTurn = 3; // базовая энергия (карт) на ход
+    private const int TurnsPerRound = 7;    // ходов в одном раунде
     private const int CopiesPerBuilding = 2; // сколько копий каждой постройки в стартовой колоде
+    private const int DefaultHandSize = 4;  // рука по умолчанию для старых перегрузок Setup
 
     /// <summary>Рука дополнилась: добрана пачка карт (начало партии или хода).</summary>
     public event Action<IReadOnlyList<Card>> CardsDrawn;
 
     private BoardGrid grid;
     private Deck deck;
+    private PassiveInventory passives; // может быть null — пассивок нет, всё работает как раньше
     private int handSize;         // сколько карт держим в руке
     private int turnsTaken;       // завершённых ходов в текущем раунде
     private int totalTurns;       // завершённых ходов за всю партию — по ним считается кулдаун построек
     private int roundsCompleted; // завершённых раундов
-    private int score;            // очки за всю партию
+    private int score;            // очки за всю партию (постройки + пассивки)
+    private int scoreThisRound;   // очки, набранные в текущем раунде (для RoundMultiplier)
     private int energyLeft;
     private Text label;
 
@@ -37,10 +48,22 @@ public class TurnSystem : MonoBehaviour
     /// <summary>Колода партии: добор, рука, сброс.</summary>
     public Deck Cards { get { return deck; } }
 
+    // Сколько энергии выдаётся в начале хода: базовая + бонус от пассивок.
+    // Читается каждый ход заново — если пассивку купили посреди раунда, бонус
+    // включится со следующего хода.
+    private int EnergyPerTurn => BaseEnergyPerTurn + (passives != null ? passives.EnergyBonus : 0);
+
+    // Старые сигнатуры — для совместимости: рука по умолчанию DefaultHandSize карт.
+    public void Setup(BoardGrid boardGrid) => Setup(boardGrid, DefaultHandSize, null);
+
+    public void Setup(BoardGrid boardGrid, PassiveInventory passiveInventory) => Setup(boardGrid, DefaultHandSize, passiveInventory);
+
+    // Основная сигнатура: сетка + размер руки + инвентарь пассивок (можно null).
     // handSize — сколько карт держим в руке; совпадает с числом клеток руки у CardSpawner.
-    public void Setup(BoardGrid boardGrid, int handSize)
+    public void Setup(BoardGrid boardGrid, int handSize, PassiveInventory passiveInventory)
     {
         grid = boardGrid;
+        passives = passiveInventory;
         this.handSize = Mathf.Max(1, handSize);
         energyLeft = EnergyPerTurn;
 
@@ -76,29 +99,56 @@ public class TurnSystem : MonoBehaviour
 
     private void Update()
     {
-        if (Keyboard.current != null && Keyboard.current.spaceKey.wasPressedThisFrame)
+        if (Keyboard.current == null) return;
+
+        if (Keyboard.current.spaceKey.wasPressedThisFrame)
             EndTurn();
+
+        // Dev-ключ: "P" — выдать очередную пассивку из каталога (для теста без магазина).
+        // Когда магазин будет готов, этот блок можно удалить.
+        if (Keyboard.current.pKey.wasPressedThisFrame && passives != null && !passives.IsFull)
+        {
+            ItemData[] catalog = PassiveCatalogAsset.Load();
+            if (catalog.Length > 0)
+            {
+                ItemData pick = null;
+                foreach (ItemData it in catalog)
+                    if (it != null && !passives.Contains(it)) { pick = it; break; }
+                if (pick == null) pick = catalog[0]; // все уже куплены — повторяем первую (для теста)
+                if (passives.TryAdd(pick))
+                    Debug.Log($"[dev] Выдана пассивка: {pick.DisplayName}");
+            }
+        }
     }
 
-    // Конец хода: постройки приносят очки, затем энергия восстанавливается и рука
-    // добирается. Седьмой ход закрывает раунд.
+    // Конец хода: постройки приносят очки (с per-turn пассивками), затем энергия
+    // восстанавливается и рука добирается. Седьмой ход закрывает раунд — к очкам
+    // за ходы добавляются пассивки на весь раунд (RoundBonus, BonusPerBuildingOfType,
+    // BonusPerDistinctType, RoundMultiplier).
     private void EndTurn()
     {
         if (grid == null) return;
 
-        TriggerBuildings();
+        int gainedThisTurn = TriggerBuildings();
+        score += gainedThisTurn;
+        scoreThisRound += gainedThisTurn;
 
         turnsTaken++;
         totalTurns++;
         if (turnsTaken >= TurnsPerRound)
         {
+            int roundPassiveBonus = ApplyRoundPassives();
+            score += roundPassiveBonus;
+            scoreThisRound += roundPassiveBonus;
+
+            Debug.Log($"Раунд {roundsCompleted + 1} завершён: +{scoreThisRound} очков за раунд (из них пассивки: {roundPassiveBonus}), всего {score}.");
+            scoreThisRound = 0;
             turnsTaken = 0;
             roundsCompleted++;
-            Debug.Log($"Раунд {roundsCompleted} завершён, всего {score} очков.");
         }
 
-        energyLeft = EnergyPerTurn; // начинается новый ход
-        DrawToFullHand();
+        energyLeft = EnergyPerTurn; // начинается новый ход (с учётом ExtraEnergy)
+        DrawToFullHand();           // добор руки (Deck сам перетасует сброс, когда добор кончится)
         Refresh();
     }
 
@@ -136,7 +186,9 @@ public class TurnSystem : MonoBehaviour
     // (порядок PlacedCells). Кулдаун меряется ходами: BuildingData.ShouldTrigger
     // ждёт число завершённых ходов ДО текущего, поэтому постройка срабатывает,
     // когда номер хода делится на её кулдаун (кулдаун 3 — на ходах 3, 6, 9…).
-    private void TriggerBuildings()
+    // После срабатывания каждой постройки к её очкам применяются пассивки
+    // BuildingTypeBonus (добавка) и BuildingTypeMultiplier (множитель) для её типа.
+    private int TriggerBuildings()
     {
         int gained = 0;
         var log = new StringBuilder();
@@ -148,14 +200,127 @@ public class TurnSystem : MonoBehaviour
 
             var context = new EffectContext(data, cell, grid.GetNeighbors(data, cell), grid.AllBuildings());
             data.Trigger(context);
-            gained += context.TotalScore;
+
+            int baseScore = context.TotalScore;
+            int passiveBonus = ApplyPerTurnPassives(data, baseScore);
+            int total = baseScore + passiveBonus;
+            gained += total;
 
             foreach (ScoreEvent e in context.Events)
                 log.Append($"\n  {data.DisplayName}: {e.Reason} (+{e.Amount})");
+            if (passiveBonus != 0)
+                log.Append($"\n    +{passiveBonus} от пассивок");
         }
 
-        score += gained;
-        Debug.Log($"Ход {totalTurns + 1}: +{gained} очков, всего {score}.{log}");
+        if (gained > 0)
+            Debug.Log($"Ход {totalTurns + 1}: +{gained} очков, всего {score}.{log}");
+        return gained;
+    }
+
+    // Применяет к сработавшей постройке пассивки для её типа:
+    //   1) BuildingTypeBonus — добавка amount к очкам постройки;
+    //   2) BuildingTypeMultiplier — множитель (базовые очки + добавка) × multiplier.
+    // Возвращает итоговую ДОБАВКУ к очкам постройки (итог minus baseScore).
+    // Пассивки применяются в порядке покупки; несколько множителей перемножаются.
+    private int ApplyPerTurnPassives(BuildingData source, int baseScore)
+    {
+        if (passives == null) return 0;
+
+        int bonus = 0;
+        foreach (ItemData item in passives.Items)
+        {
+            if (item == null) continue;
+            foreach (PassiveEntry e in item.Effects)
+                if (e.kind == PassiveKind.BuildingTypeBonus && e.targetType == source.Type)
+                    bonus += e.amount;
+        }
+
+        float scaled = baseScore + bonus;
+        foreach (ItemData item in passives.Items)
+        {
+            if (item == null) continue;
+            foreach (PassiveEntry e in item.Effects)
+                if (e.kind == PassiveKind.BuildingTypeMultiplier && e.targetType == source.Type)
+                    scaled *= e.multiplier;
+        }
+
+        return Mathf.RoundToInt(scaled) - baseScore;
+    }
+
+    // Применяет пассивки на весь раунд: RoundBonus, BonusPerBuildingOfType,
+    // BonusPerDistinctType, RoundMultiplier. Считает от scoreThisRound (сумма
+    // очков за все 7 ходов раунда, включая per-turn пассивки). Возвращает
+    // прибавку, которую нужно прибавить к score.
+    private int ApplyRoundPassives()
+    {
+        if (passives == null || passives.Items.Count == 0) return 0;
+
+        float subtotal = scoreThisRound;
+        var log = new StringBuilder();
+        var allBuildings = grid.AllBuildings();
+
+        // RoundBonus: плоская добавка
+        foreach (ItemData item in passives.Items)
+            if (item != null)
+                foreach (PassiveEntry e in item.Effects)
+                    if (e.kind == PassiveKind.RoundBonus)
+                    {
+                        subtotal += e.amount;
+                        log.Append($"\n  [{item.DisplayName}] +{e.amount} (бонус раунда)");
+                    }
+
+        // BonusPerBuildingOfType: +amount за каждую постройку типа X на доске
+        foreach (ItemData item in passives.Items)
+            if (item != null)
+                foreach (PassiveEntry e in item.Effects)
+                    if (e.kind == PassiveKind.BonusPerBuildingOfType)
+                    {
+                        int count = 0;
+                        foreach (BuildingData b in allBuildings)
+                            if (b != null && b.Type == e.targetType) count++;
+                        int bonus = count * e.amount;
+                        if (bonus != 0)
+                        {
+                            subtotal += bonus;
+                            log.Append($"\n  [{item.DisplayName}] +{bonus} ({count} x {e.targetType})");
+                        }
+                    }
+
+        // BonusPerDistinctType: +amount за каждый РАЗНЫЙ тип построек на доске
+        foreach (ItemData item in passives.Items)
+            if (item != null)
+                foreach (PassiveEntry e in item.Effects)
+                    if (e.kind == PassiveKind.BonusPerDistinctType)
+                    {
+                        var types = new HashSet<BuildingType>();
+                        foreach (BuildingData b in allBuildings)
+                            if (b != null) types.Add(b.Type);
+                        int bonus = types.Count * e.amount;
+                        if (bonus != 0)
+                        {
+                            subtotal += bonus;
+                            log.Append($"\n  [{item.DisplayName}] +{bonus} ({types.Count} разных типов)");
+                        }
+                    }
+
+        // RoundMultiplier: умножает итог раунда. Несколько множителей перемножаются.
+        float mult = 1f;
+        foreach (ItemData item in passives.Items)
+            if (item != null)
+                foreach (PassiveEntry e in item.Effects)
+                    if (e.kind == PassiveKind.RoundMultiplier)
+                        mult *= e.multiplier;
+        if (mult != 1f)
+        {
+            float before = subtotal;
+            subtotal *= mult;
+            log.Append($"\n  [множитель раунда] x{mult}: +{Mathf.RoundToInt(subtotal - before)}");
+        }
+
+        if (log.Length > 0)
+            Debug.Log($"Пассивки в конце раунда:{log}");
+
+        return Mathf.RoundToInt(subtotal) - scoreThisRound;
     }
 
     // Небольшая надпись в углу экрана; raycast выключен, чтобы не мешать кликам.
@@ -188,6 +353,6 @@ public class TurnSystem : MonoBehaviour
     private void Refresh()
     {
         if (label != null)
-            label.text = $"Раунд: {roundsCompleted + 1}   Ход: {turnsTaken + 1}/{TurnsPerRound}   Энергия: {energyLeft}   Очки: {score}";
+            label.text = $"Раунд: {roundsCompleted + 1}   Ход: {turnsTaken + 1}/{TurnsPerRound}   Энергия: {energyLeft}/{EnergyPerTurn}   Очки: {score}";
     }
 }

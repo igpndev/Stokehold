@@ -1,12 +1,19 @@
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
+using Stokehold;
 using Stokehold.Core;
 
 // Готовит стол к партии и показывает руку: доска, ходы с колодой и карты у ближнего
 // края стола. Только оркестрация: поиск стола — TableSurface, создание карт — CardFactory,
 // наведение — CardHover, раскладка руки — Hand, правила — TurnSystem.
 // Создаётся из кода (TableTransition), в сцену вешать не нужно.
+//
+// Пассивки (ветка igpndev): здесь создаётся PassiveInventory (чистый C#) на всю
+// партию и передаётся в TurnSystem.Setup(grid, handSize, inventory) — TurnSystem
+// применяет пассивки в конце хода/раунда. Рядом со счётчиком хода поднимается
+// PassiveBar (UI в правом верхнем углу): он слушает inventory.Changed и сам
+// перерисовывается, когда пассивку купят в магазине или выдадут клавишей "P".
 public class CardSpawner : MonoBehaviour
 {
     [Header("Стол")]
@@ -28,8 +35,12 @@ public class CardSpawner : MonoBehaviour
     [SerializeField] private int gridColumns = 6;              // клеток по ширине доски
     [SerializeField] private int gridRows = 6;                 // клеток по глубине доски
 
+    [Header("Пассивки")]
+    [SerializeField] private int passiveSlots = 5;             // сколько слотов пассивок у игрока
+
     private TableSurface surface;
     private BoardGrid grid;
+    private PassiveInventory passives;  // инвентарь пассивок на всю партию
     private bool spawned;
 
     private CardDragSession session;
@@ -45,6 +56,9 @@ public class CardSpawner : MonoBehaviour
 
     /// <summary>Центр ряда карт на столе.</summary>
     public Vector3 CardsCenter { get { return surface != null ? surface.CardsCenter : Vector3.zero; } }
+
+    /// <summary>Инвентарь пассивок. null, если SpawnHand ещё не отработал.</summary>
+    public PassiveInventory Passives { get { return passives; } }
 
     private void Awake()
     {
@@ -104,16 +118,26 @@ public class CardSpawner : MonoBehaviour
         float cellSize = Mathf.Min(cellByWidth, cellByDepth);
         Bounds boardBounds = surface.GetBoardBounds(cellSize * columns, cellSize * rows);
 
-        // Сетка доски + разметка
+        // Сетка доски + разметка + инвентарь пассивок + ходы с колодой + общая сессия перетаскивания
         grid = new BoardGrid(boardBounds, columns, rows);
         var gridView = new GameObject("BoardGridVisual").AddComponent<BoardGridView>();
         gridView.transform.SetParent(transform, false);
         gridView.Build(grid);
 
+        // Инвентарь пассивок: один на всю партию, читается TurnSystem-ом и
+        // магазином (когда будет готов). Слотов столько, сколько укажешь в инспекторе.
+        passives = new PassiveInventory { MaxSlots = Mathf.Max(1, passiveSlots) };
+
         // Ходы с колодой: физическая рука повторяет логическую — по событиям TurnSystem
         var turns = new GameObject("TurnSystem").AddComponent<TurnSystem>();
-        turns.Setup(grid, HandSize);
+        turns.Setup(grid, HandSize, passives);
         turns.CardsDrawn += ShowCards;
+
+        // UI-полоса пассивок в правом верхнем углу. Слушает inventory.Changed.
+        var barGO = new GameObject("PassiveBar");
+        barGO.transform.SetParent(transform, false);
+        var bar = barGO.AddComponent<PassiveBar>();
+        bar.Setup(passives);
 
         session = CardDragSession.Ensure();
         session.Configure(grid, gridView, surface.TopBounds.max.y, transform, turns, hand);
