@@ -11,6 +11,15 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 5c075d92fcde41a4ab0e8f1c0b819132, type: 3}
   m_Name: BuildingCatalog
+  m_EditorClassIdentifier: Assembly-CSharp::Stokehold.BuildingCatalogAsset
   buildings:
+  - {fileID: 11400000, guid: e4f1a3a1bbae2f14c81c2d5a6c4e77f3, type: 2}
+  - {fileID: 11400000, guid: 80687e517b58ccd4088e6b0ac28885e1, type: 2}
+  - {fileID: 11400000, guid: eba30eee5bf611f4ba55a0aeeb11446a, type: 2}
+  - {fileID: 11400000, guid: 2c80a8fa332ea0943bc20a1ce61ccec7, type: 2}
+  - {fileID: 11400000, guid: faa208f106c497c499ebe25491dee4dc, type: 2}
+  - {fileID: 11400000, guid: 26ca587731ff9bd4ba0904745a004a46, type: 2}
   - {fileID: 11400000, guid: 208bc8233e149874fa37625495f9b0a7, type: 2}
-  - {fileID: 11400000, guid: a271d74f88149b04d8c22ac44ee9913c, type: 2}
+  - {fileID: 11400000, guid: c7b068ff038a04144ad2b3a1c1365e86, type: 2}
+  - {fileID: 11400000, guid: 32d041313b09f7d488a159f5045b55a6, type: 2}
+  - {fileID: 11400000, guid: 96f35d9d538e41540b8dad2e0bae3d25, type: 2}

@@ -1,0 +1,20 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 751e85f7dc3894449b42dfabf0160fd9, type: 3}
+  m_Name: PassiveCatalog
+  m_EditorClassIdentifier: Assembly-CSharp::Stokehold.PassiveCatalogAsset
+  items:
+  - {fileID: 11400000, guid: 3d5cc0a86ff4af442b7d5623fbec3a42, type: 2}
+  - {fileID: 11400000, guid: 4c7c4fa762ce8164da314c010b369a6e, type: 2}
+  - {fileID: 11400000, guid: 5e58ac73cfa92364eb730195c35c2fcc, type: 2}
+  - {fileID: 11400000, guid: 09866c6d75076c541b3e26d3d8c6afc1, type: 2}
+  - {fileID: 11400000, guid: 254c8450e565be44b9152b720a9dee30, type: 2}
