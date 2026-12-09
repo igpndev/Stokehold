@@ -120,6 +120,11 @@ public class CardSpawner : MonoBehaviour
         var bar = barGO.AddComponent<PassiveBar>();
         bar.Setup(passives);
 
+        // Тултип-подсказка: создаём заранее, чтобы при первом OnPointerEnter на карте
+        // или здании не дёргать Ensure() синхронно (это создание Canvas + Image + 2×Text,
+        // что может дать лаг первого наведения). Сразу скрыт.
+        BoardTooltip.Ensure();
+
         var session = CardDragSession.Ensure();
         session.Configure(grid, gridView, surface.TopBounds.max.y, transform, turns);
 
