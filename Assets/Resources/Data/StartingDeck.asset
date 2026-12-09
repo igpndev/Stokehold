@@ -1,0 +1,27 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 61d3e073c131ba243abda73dff518605, type: 3}
+  m_Name: StartingDeck
+  m_EditorClassIdentifier: Assembly-CSharp::Stokehold.StartingDeckAsset
+  entries:
+  - building: {fileID: 11400000, guid: e4f1a3a1bbae2f14c81c2d5a6c4e77f3, type: 2}
+    copies: 2
+  - building: {fileID: 11400000, guid: 2c80a8fa332ea0943bc20a1ce61ccec7, type: 2}
+    copies: 2
+  - building: {fileID: 11400000, guid: 80687e517b58ccd4088e6b0ac28885e1, type: 2}
+    copies: 2
+  - building: {fileID: 11400000, guid: faa208f106c497c499ebe25491dee4dc, type: 2}
+    copies: 1
+  - building: {fileID: 11400000, guid: eba30eee5bf611f4ba55a0aeeb11446a, type: 2}
+    copies: 1
+  - building: {fileID: 11400000, guid: 26ca587731ff9bd4ba0904745a004a46, type: 2}
+    copies: 1

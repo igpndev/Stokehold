@@ -28,3 +28,4 @@ MonoBehaviour:
     scope: 0
     targetType: 0
     targetBuilding: {fileID: 0}
+  price: 4

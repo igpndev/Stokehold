@@ -14,39 +14,21 @@ using Stokehold.Core;
 // Соседей постройки собирает BoardGrid. Рядом с этим компонентом живёт
 // небольшой текстовый индикатор "раунд / ход / энергия / очки / квота / золото".
 //
-// Пассивки (ветка igpndev) наслаиваются поверх очков построек:
-//   • BuildingTypeBonus и BuildingTypeMultiplier — каждый ход к сработавшей
-//     постройке указанного типа (бонус — добавка, множитель — поверх);
-//   • RoundBonus, BonusPerBuildingOfType, BonusPerDistinctType, RoundMultiplier
-//     — один раз в конце раунда, поверх очков за все ходы раунда;
-//   • ExtraEnergy — прибавка к энергии каждого хода, читается из
-//     PassiveInventory.EnergyBonus (хранится отдельно, не в Effects-цикле).
-//
-// Золото (магазин — ShopUI): в конце раунда +GoldPerRound и ещё по 1 за каждые
-// PointsPerGold очков, набранных за раунд. Покупки: TryBuyBuilding — копия карты
-// в сброс колоды, TryBuyPassive — предмет в слот инвентаря.
-//
-// Квоты и финал (commit "quotas"): после каждого раунда проверяется, набраны ли
-// требуемые очки за этот раунд. Не набрал → QuotaFailed, игра заканчивается.
-// Прожил все MaxRounds раундов с квотами → GameWon. После окончания партии
-// ходы больше не срабатывают (gameOver = true). Состояние читают подписчики
-// (GameOverUI), которые сами показывают панель и кнопку "Начать заново".
-//
 // Dev-читы: "P" — бесплатная пассивка из каталога, "G" — +CheatGold золота.
 public class TurnSystem : MonoBehaviour
 {
     private const int BaseEnergyPerTurn = 3; // базовая энергия (карт) на ход
     private const int TurnsPerRound = 7;    // ходов в одном раунде
-    private const int CopiesPerBuilding = 2; // сколько копий каждой постройки в стартовой колоде
+    private const int CopiesPerBuilding = 1; // сколько копий каждой постройки в стартовой колоде
+                                             // (было 2 → 20 карт, стало 1 → 10 карт). Меньше стартовая
+                                             // колода → каждая покупка в магазине сильнее меняет её
+                                             // характер: новая постройка не тонет в «белом шуме».
     private const int DefaultHandSize = 4;  // рука по умолчанию для старых перегрузок Setup
     private const int GoldPerRound = 6;     // золото за завершённый раунд
     private const int PointsPerGold = 10;   // каждые столько очков за раунд приносят ещё 1 золото
     private const int CheatGold = 10;       // сколько золота выдаёт dev-ключ "G"
 
     // Квоты по раундам: на каждом раунде нужно набрать минимум столько очков
-    // ЗА РАУНД (не за партию). Небольшие, чтобы команда могла проверить математику:
-    // 1-й раунд — 5 (минимум, чтобы научиться), 2-й — 12, ..., 5-й — 50.
-    // После 5-го раунда — победа, независимо от очков (но 5-я квота должна быть).
     private static readonly int[] RoundQuotas = { 5, 12, 22, 35, 50 };
     private const int MaxRounds = 5;
 
@@ -330,17 +312,27 @@ public class TurnSystem : MonoBehaviour
         if (CardsDrawn != null) CardsDrawn(drawn);
     }
 
-    // Стартовая колода: по CopiesPerBuilding копий каждой постройки из каталога в Resources.
+    // Стартовая колода
     private static List<Card> BuildStartingDeck()
     {
         var cards = new List<Card>();
-        foreach (BuildingData data in BuildingCatalogAsset.Load())
+
+        StartingDeckAsset.Entry[] entries = StartingDeckAsset.Load();
+        if (entries.Length > 0)
         {
+            foreach (StartingDeckAsset.Entry entry in entries)
+                for (int i = 0; i < entry.copies; i++)
+                    cards.Add(new BuildingCard(entry.building));
+            return cards;
+        }
+
+        Debug.LogWarning("TurnSystem: Resources/Data/StartingDeck не найден или пуст — в стартовую колоду берётся весь каталог построек.");
+        foreach (BuildingData data in BuildingCatalogAsset.Load())
             for (int i = 0; i < CopiesPerBuilding; i++)
                 cards.Add(new BuildingCard(data));
-        }
         return cards;
     }
+
 
     // Постройки срабатывают в конце каждого хода, по рядам от ближнего края
     // (порядок PlacedCells). Кулдаун меряется ходами: BuildingData.ShouldTrigger

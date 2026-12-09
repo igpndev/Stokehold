@@ -10,6 +10,13 @@ using Stokehold;
 // После установки здания на доску вешает на него BuildingHover — компонент,
 // который при наведении показывает тултип с описанием и подсвечивает радиус
 // действия (через BoardGridView.ShowRadius).
+//
+// Радиус при перетаскивании (commit "card radius"): пока ведёшь карту над
+// доской, на свободной клетке под курсором подсвечивается не только сама
+// клетка, но и радиус действия здания — все клетки, в которые оно достанет.
+// Использует ту же функцию data.IsInRange, что и EffectContext, так что
+// показанное ровно то, что сработает. Радиус рисуется только над СВОБОДНОЙ
+// клеткой — над занятой его не показываем, чтобы не намекать на невозможное.
 public class CardDragSession : MonoBehaviour
 {
     public static CardDragSession Instance { get; private set; }
@@ -32,6 +39,8 @@ public class CardDragSession : MonoBehaviour
     private bool dragging;
     private Hand hand;
 
+    private BuildingData dragData;     // постройка перетаскиваемой карты (кэшируется в Begin)
+
     // Настройка один раз при раскладке карт
     public void Configure(BoardGrid boardGrid, BoardGridView boardView, float feltTopY,
                           Transform buildingsParent, TurnSystem turnSystem,Hand cardHand)
@@ -50,6 +59,10 @@ public class CardDragSession : MonoBehaviour
 
         card = draggedCard;
         card.BeginDrag();
+
+        // Кэшируем постройку перетаскиваемой карты — не делать GetComponent каждый кадр.
+        var info = card.GetComponent<CardInfo>();
+        dragData = info != null ? info.Data : null;
 
         cam = Camera.main;
         dragging = true;
@@ -70,13 +83,21 @@ public class CardDragSession : MonoBehaviour
 
             card.SetDragPosition(lastPoint);
 
-            // подсветка клетки под курсором: зелёная — можно ставить, красная — занята
+            // подсветка клетки под курсором: зелёная — можно ставить, красная — занята.
+            // Попутно — радиус действия здания на свободной клетке: голубые оверлеи
+            // по всем клеткам в радиусе. На занятой клетке радиус не показываем.
             if (gridView != null)
             {
-                Vector2Int hoverCell;
-                gridView.ShowCell(grid != null && grid.TryGetCell(lastPoint, out hoverCell)
-                    ? hoverCell
-                    : (Vector2Int?)null);
+                // hoverCell инициализируем явно: иначе C# жалуется CS0165, что в
+                // ветке grid==null TryGetCell не зовётся и out остаётся неназначенным.
+                Vector2Int hoverCell = Vector2Int.zero;
+                bool hasCell = grid != null && grid.TryGetCell(lastPoint, out hoverCell);
+                gridView.ShowCell(hasCell ? hoverCell : (Vector2Int?)null);
+
+                if (hasCell && dragData != null && !grid.IsOccupied(hoverCell))
+                    gridView.ShowRadius(hoverCell, dragData);
+                else
+                    gridView.HideRadius();
             }
 
             // Отпустил кнопку — сброс карты
@@ -129,10 +150,12 @@ public class CardDragSession : MonoBehaviour
         if (gridView != null)
         {
             gridView.ShowCell(null);
+            gridView.HideRadius();
             gridView.SetVisible(false);
         }
         dragging = false;
         card = null;
+        dragData = null;
     }
 
     // Если на здании (корне или детях) уже есть коллайдер — ничего не делаем:
