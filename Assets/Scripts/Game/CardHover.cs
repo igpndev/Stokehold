@@ -17,7 +17,8 @@ public class CardHover : MonoBehaviour, IPointerEnterHandler, IPointerExitHandle
     [SerializeField] private float speed = 10f;
 
     private Transform visual; // движущаяся часть карты (квад без коллайдера)
-    private Vector3 baseVisualPosition;
+    private Vector3 baseOffset; // смещение визуала от корня карты
+    private Vector3 BaseVisualPosition { get { return transform.position + baseOffset; } }
     private Vector3 hoverOffset;
     private bool hovered;
     private bool pressed;
@@ -28,7 +29,7 @@ public class CardHover : MonoBehaviour, IPointerEnterHandler, IPointerExitHandle
     public void Init(Vector3 basePos, Transform visualTransform)
     {
         visual = visualTransform;
-        baseVisualPosition = basePos;
+        baseOffset = basePos - transform.position;
         hoverOffset = new Vector3(0f, liftHeight, slideDistance); // вперёд = вглубь стола, от игрока
         initialized = true;
     }
@@ -48,7 +49,7 @@ public class CardHover : MonoBehaviour, IPointerEnterHandler, IPointerExitHandle
     {
         if (suppressed || !initialized || visual == null) return;
 
-        Vector3 target = baseVisualPosition + (pressed ? hoverOffset * 0.4f : hovered ? hoverOffset : Vector3.zero);
+        Vector3 target = BaseVisualPosition + (pressed ? hoverOffset * 0.4f : hovered ? hoverOffset : Vector3.zero);
         float t = 1f - Mathf.Exp(-speed * Time.unscaledDeltaTime);
         visual.position = Vector3.Lerp(visual.position, target, t);
     }
@@ -56,7 +57,7 @@ public class CardHover : MonoBehaviour, IPointerEnterHandler, IPointerExitHandle
     private void ResetPose()
     {
         hovered = pressed = false;
-        if (!suppressed && initialized && visual != null) visual.position = baseVisualPosition;
+        if (!suppressed && initialized && visual != null) visual.position = BaseVisualPosition;
         // тултип прячем тоже — иначе он зависнет, если карту убили/замаскили во время наведения
         if (BoardTooltip.Instance != null) BoardTooltip.Instance.Hide();
     }

@@ -30,16 +30,18 @@ public class CardDragSession : MonoBehaviour
     private Camera cam;
     private Vector3 lastPoint;        // последняя точка курсора на плоскости стола
     private bool dragging;
+    private Hand hand;
 
     // Настройка один раз при раскладке карт
     public void Configure(BoardGrid boardGrid, BoardGridView boardView, float feltTopY,
-                          Transform buildingsParent, TurnSystem turnSystem)
+                          Transform buildingsParent, TurnSystem turnSystem,Hand cardHand)
     {
         grid = boardGrid;
         gridView = boardView;
         buildingParent = buildingsParent;
         turns = turnSystem;
         tablePlane = new Plane(Vector3.up, new Vector3(0f, feltTopY, 0f));
+        hand = cardHand;
     }
 
     public void Begin(CardDrag draggedCard)
@@ -93,9 +95,9 @@ public class CardDragSession : MonoBehaviour
             var info = card.GetComponent<CardInfo>();
             BuildingData data = info != null ? info.Data : null;
 
-            // не хватило энергии на постройку — карта возвращается в руку
-            int cost = data != null ? data.EnergyCost : 0;
-            if (turns != null && !turns.TrySpendEnergy(cost))
+            // TurnSystem проверяет энергию и отправляет карту в сброс;
+            // не хватило энергии — карта возвращается в руку
+            if (turns != null && !turns.TryPlay(info != null ? info.Card : null, data))
             {
                 card.EndDrag();
             }
@@ -106,11 +108,8 @@ public class CardDragSession : MonoBehaviour
 
                 // Вешаем на здание обработчик наведения: тултип + радиус.
                 // BuildingHover ловит pointer-события через PhysicsRaycaster на камере;
-                // события всплывают по иерархии, поэтому коллайдер может быть и на
-                // дочернем меше. Если же на здании нет НИ ОДНОГО коллайдера — наведение
-                // не сработает. Поэтому сначала обеспечим коллайдер: если его нет,
-                // добавим BoxCollider с габаритами по мешам модели. Это снимает с команды
-                // необходимость вручную править каждый префаб.
+                // коллайдер может быть и на дочернем меше. Если на здании нет НИ ОДНОГО
+                // коллайдера, добавляем BoxCollider по габаритам модели.
                 if (data != null && building != null && gridView != null)
                 {
                     EnsureBoxCollider(building);
@@ -118,6 +117,7 @@ public class CardDragSession : MonoBehaviour
                     hover.Setup(data, index, grid, gridView);
                 }
 
+                if (hand != null) hand.RemoveCard(card.transform);
                 Destroy(card.gameObject); // карта "сыграна"
             }
         }

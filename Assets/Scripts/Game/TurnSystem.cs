@@ -1,66 +1,98 @@
+using System;
 using System.Collections.Generic;
 using System.Text;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.UI;
 using Stokehold;
+using Stokehold.Core;
 
-// Ходы, раунды и подсчёт очков. В конце каждого хода постройки на доске
-// срабатывают (если подошёл их кулдаун, меряемый в ходах) и приносят очки.
-// К очкам построек добавляются пассивки:
+// Ходы, раунды, колода и подсчёт очков. В конце каждого хода постройки на доске
+// срабатывают — если подошёл их кулдаун, меряемый в ходах — и приносят очки,
+// после чего рука добирается до полного размера. Раунд — 7 ходов; ход
+// заканчивается по Space, энергия восстанавливается в начале каждого хода.
+// Соседи постройки собираются из BoardGrid. Рядом с этим компонентом живёт
+// небольшой текстовый индикатор "раунд / ход / энергия / очки".
+//
+// Пассивки (ветка igpndev) наслаиваются поверх очков построек:
 //   • BuildingTypeBonus и BuildingTypeMultiplier — каждый ход к сработавшей
 //     постройке указанного типа (бонус — добавка, множитель — поверх);
 //   • RoundBonus, BonusPerBuildingOfType, BonusPerDistinctType, RoundMultiplier
 //     — один раз в конце раунда, поверх очков за все ходы раунда;
 //   • ExtraEnergy — прибавка к энергии каждого хода, читается из
 //     PassiveInventory.EnergyBonus (хранится отдельно, не в Effects-цикле).
-// Раунд — 7 ходов; ход заканчивается по Space. Соседи постройки собираются
-// из BoardGrid. HUD-надпись: "раунд / ход / энергия / очки".
-//
-// ПОТОК НЕ МЕНЯЕТСЯ относительно исходной версии: постройки по-прежнему
-// срабатывают в конце каждого хода и сразу прибавляют очки к общему счёту.
-// Пассивки наслаиваются поверх — per-turn к сработавшей постройке, per-round
-// к итогу раунда. Это позволяет сохранить ощущение "город растёт каждый ход".
 public class TurnSystem : MonoBehaviour
 {
     private const int BaseEnergyPerTurn = 3; // базовая энергия (карт) на ход
     private const int TurnsPerRound = 7;    // ходов в одном раунде
+    private const int CopiesPerBuilding = 2; // сколько копий каждой постройки в стартовой колоде
+    private const int DefaultHandSize = 4;  // рука по умолчанию для старых перегрузок Setup
+
+    /// <summary>Рука дополнилась: добрана пачка карт (начало партии или хода).</summary>
+    public event Action<IReadOnlyList<Card>> CardsDrawn;
 
     private BoardGrid grid;
-    private PassiveInventory passives;     // может быть null — пассивок нет, всё работает как раньше
+    private Deck deck;
+    private PassiveInventory passives; // может быть null — пассивок нет, всё работает как раньше
+    private int handSize;         // сколько карт держим в руке
     private int turnsTaken;       // завершённых ходов в текущем раунде
     private int totalTurns;       // завершённых ходов за всю партию — по ним считается кулдаун построек
     private int roundsCompleted; // завершённых раундов
-    private int score;            // очки за все завершённые раунды + текущий раунд
+    private int score;            // очки за всю партию (постройки + пассивки)
     private int scoreThisRound;   // очки, набранные в текущем раунде (для RoundMultiplier)
     private int energyLeft;
     private Text label;
 
     public int Score { get { return score; } }
 
+    /// <summary>Колода партии: добор, рука, сброс.</summary>
+    public Deck Cards { get { return deck; } }
+
     // Сколько энергии выдаётся в начале хода: базовая + бонус от пассивок.
     // Читается каждый ход заново — если пассивку купили посреди раунда, бонус
     // включится со следующего хода.
     private int EnergyPerTurn => BaseEnergyPerTurn + (passives != null ? passives.EnergyBonus : 0);
 
-    // Старая сигнатура — для совместимости, если кто-то зовёт Setup(grid).
-    public void Setup(BoardGrid boardGrid) => Setup(boardGrid, null);
+    // Старые сигнатуры — для совместимости: рука по умолчанию DefaultHandSize карт.
+    public void Setup(BoardGrid boardGrid) => Setup(boardGrid, DefaultHandSize, null);
 
-    // Основная сигнатура: сетка + инвентарь пассивок (можно null).
-    public void Setup(BoardGrid boardGrid, PassiveInventory passiveInventory)
+    public void Setup(BoardGrid boardGrid, PassiveInventory passiveInventory) => Setup(boardGrid, DefaultHandSize, passiveInventory);
+
+    // Основная сигнатура: сетка + размер руки + инвентарь пассивок (можно null).
+    // handSize — сколько карт держим в руке; совпадает с числом клеток руки у CardSpawner.
+    public void Setup(BoardGrid boardGrid, int handSize, PassiveInventory passiveInventory)
     {
         grid = boardGrid;
         passives = passiveInventory;
+        this.handSize = Mathf.Max(1, handSize);
         energyLeft = EnergyPerTurn;
+
+        // колода перемешивается; сид случайный, чтобы каждая партия была другой
+        deck = new Deck(BuildStartingDeck(), Guid.NewGuid().GetHashCode());
+        deck.HandLimit = this.handSize;
+        deck.Shuffle();
+        if (deck.TotalCards == 0)
+            Debug.LogWarning("TurnSystem: каталог построек пуст (Resources/Data/BuildingCatalog) — колода пустая, карт в руке не будет.");
+
         CreateLabel();
         Refresh();
     }
 
-    // Попытка потратить энергию на разыгрывание карты. false — энергии не хватило.
-    public bool TrySpendEnergy(int cost)
+    // Начало партии: первая рука.
+    public void Begin()
     {
+        DrawToFullHand();
+    }
+
+    // Сыграть карту. Проверяет энергию; если хватает — списывает её и отправляет
+    // карту в сброс. false — энергии не хватило, карта остаётся в руке.
+    public bool TryPlay(Card card, BuildingData data)
+    {
+        int cost = data != null ? data.EnergyCost : 0;
         if (cost > energyLeft) return false;
+
         energyLeft -= cost;
+        if (card != null) deck.DiscardFromHand(card);
         Refresh();
         return true;
     }
@@ -89,8 +121,9 @@ public class TurnSystem : MonoBehaviour
         }
     }
 
-    // Конец хода. Седьмой ход закрывает раунд — к очкам за ходы добавляются
-    // пассивки на весь раунд (RoundBonus, BonusPerBuildingOfType,
+    // Конец хода: постройки приносят очки (с per-turn пассивками), затем энергия
+    // восстанавливается и рука добирается. Седьмой ход закрывает раунд — к очкам
+    // за ходы добавляются пассивки на весь раунд (RoundBonus, BonusPerBuildingOfType,
     // BonusPerDistinctType, RoundMultiplier).
     private void EndTurn()
     {
@@ -115,7 +148,38 @@ public class TurnSystem : MonoBehaviour
         }
 
         energyLeft = EnergyPerTurn; // начинается новый ход (с учётом ExtraEnergy)
+        DrawToFullHand();           // добор руки (Deck сам перетасует сброс, когда добор кончится)
         Refresh();
+    }
+
+    // Добор в начале хода: рука заполняется до handSize. Когда добор кончился,
+    // Deck сам перетасовывает сброс обратно в добор.
+    private void DrawToFullHand()
+    {
+        var drawn = new List<Card>();
+        while (deck.Hand.Count < handSize)
+        {
+            Card card = deck.DrawToHand();
+            if (card == null) break; // брать больше нечего
+            drawn.Add(card);
+        }
+
+        if (drawn.Count == 0) return;
+
+        Debug.Log($"Добор: +{drawn.Count} (рука {deck.Hand.Count}, добор {deck.DrawPile.Count}, сброс {deck.DiscardPile.Count})");
+        if (CardsDrawn != null) CardsDrawn(drawn);
+    }
+
+    // Стартовая колода: по CopiesPerBuilding копий каждой постройки из каталога в Resources.
+    private static List<Card> BuildStartingDeck()
+    {
+        var cards = new List<Card>();
+        foreach (BuildingData data in BuildingCatalogAsset.Load())
+        {
+            for (int i = 0; i < CopiesPerBuilding; i++)
+                cards.Add(new BuildingCard(data));
+        }
+        return cards;
     }
 
     // Постройки срабатывают в конце каждого хода, по рядам от ближнего края
