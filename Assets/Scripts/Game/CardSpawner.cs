@@ -148,6 +148,12 @@ public class CardSpawner : MonoBehaviour
         // построек в колоде. Создаётся после TurnSystem — там живёт Deck.
         BuildDeckView(turns.Cards);
 
+        // Финальная панель (победа/поражение): слушает события TurnSystem и сама
+        // показывается, когда партия окончена. Создаётся тут, чтобы подписаться
+        // на события до того, как они произойдут (а они могут произойти в первый
+        // же ход, если бы квоты были мелкие и быстрые).
+        BuildGameOverUI(turns);
+
         // Магазин: панель слева. Продаёт постройки (карта уходит в сброс колоды) и
         // пассивки (в инвентарь) за золото; сам открывается в конце раунда.
         // Лавка — надстройка над партией: если в ней что-то сломается, партия
@@ -195,6 +201,24 @@ public class CardSpawner : MonoBehaviour
         catch (Exception e)
         {
             Debug.LogError($"CardSpawner: DeckView не собрался, партия продолжится без него: {e}");
+        }
+    }
+
+    // Финальная панель победы/поражения. Подписывается на события TurnSystem,
+    // сама появляется, когда партия окончена. Обёрнута в try/catch, чтобы
+    // при ошибке UI партия продолжалась (хотя события уже никто не покажет).
+    private void BuildGameOverUI(TurnSystem turns)
+    {
+        try
+        {
+            var go = new GameObject("GameOverUI");
+            go.transform.SetParent(transform, false);
+            var ui = go.AddComponent<GameOverUI>();
+            ui.Setup(turns);
+        }
+        catch (System.Exception e)
+        {
+            Debug.LogError($"CardSpawner: GameOverUI не собрался, партия продолжится без него: {e}");
         }
     }
 
