@@ -148,12 +148,6 @@ public class CardSpawner : MonoBehaviour
         // построек в колоде. Создаётся после TurnSystem — там живёт Deck.
         BuildDeckView(turns.Cards);
 
-        // Финальная панель (победа/поражение): слушает события TurnSystem и сама
-        // показывается, когда партия окончена. Создаётся тут, чтобы подписаться
-        // на события до того, как они произойдут (а они могут произойти в первый
-        // же ход, если бы квоты были мелкие и быстрые).
-        BuildGameOverUI(turns);
-
         // Магазин: панель слева. Продаёт постройки (карта уходит в сброс колоды) и
         // пассивки (в инвентарь) за золото; сам открывается в конце раунда.
         // Лавка — надстройка над партией: если в ней что-то сломается, партия
@@ -187,16 +181,17 @@ public class CardSpawner : MonoBehaviour
         if (deck == null) return;
         try
         {
-            // Где стопка: левее руки на (handSize/2 + 1) промежутков.
+            // Две стопки по бокам руки: слева — колода (добор), справа — сброс.
+            // Симметрично: тот же отступ от центра руки, та же высота.
             int handCount = HandSize;
             float handHalfWidth = (handCount - 1) * 0.5f * (cardSize.x * 1.15f);
-            float deckOffset = handHalfWidth + cardSize.x * 1.4f; // отступ: 1.4 ширины карты от края руки
-            Vector3 deckPos = new Vector3(handCenter.x - deckOffset, handCenter.y, handCenter.z);
+            float stackOffset = handHalfWidth + cardSize.x * 1.4f;
 
-            var deckGO = new GameObject("DeckView");
-            deckGO.transform.SetParent(transform, false);
-            var deckView = deckGO.AddComponent<DeckView>();
-            deckView.Setup(deck, deckPos, cardSize, transform);
+            Vector3 deckPos    = new Vector3(handCenter.x - stackOffset, handCenter.y, handCenter.z);
+            Vector3 discardPos = new Vector3(handCenter.x + stackOffset, handCenter.y, handCenter.z);
+
+            BuildPileView(deck, DeckView.PileKind.Draw,    deckPos,    "DeckView");
+            BuildPileView(deck, DeckView.PileKind.Discard, discardPos, "DiscardView");
         }
         catch (Exception e)
         {
@@ -204,22 +199,14 @@ public class CardSpawner : MonoBehaviour
         }
     }
 
-    // Финальная панель победы/поражения. Подписывается на события TurnSystem,
-    // сама появляется, когда партия окончена. Обёрнута в try/catch, чтобы
-    // при ошибке UI партия продолжалась (хотя события уже никто не покажет).
-    private void BuildGameOverUI(TurnSystem turns)
+    // Один экземпляр DeckView — для одной стопки (Draw или Discard).
+    private void BuildPileView(Stokehold.Core.Deck deck, DeckView.PileKind pile,
+                                Vector3 pos, string goName)
     {
-        try
-        {
-            var go = new GameObject("GameOverUI");
-            go.transform.SetParent(transform, false);
-            var ui = go.AddComponent<GameOverUI>();
-            ui.Setup(turns);
-        }
-        catch (System.Exception e)
-        {
-            Debug.LogError($"CardSpawner: GameOverUI не собрался, партия продолжится без него: {e}");
-        }
+        var go = new GameObject(goName);
+        go.transform.SetParent(transform, false);
+        var view = go.AddComponent<DeckView>();
+        view.Setup(deck, pile, pos, cardSize, transform);
     }
 
     // Добранные карты рождаются в центре руки, и Hand плавно разводит их по местам.

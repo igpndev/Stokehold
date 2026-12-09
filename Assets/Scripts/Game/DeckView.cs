@@ -5,19 +5,34 @@ using UnityEngine.UI;
 using Stokehold;
 using Stokehold.Core;
 
-// Колода на столе: стопка карт + кликабельная область. По клику открывает
-// панель "Колода" со списком построек и количеством каждой.
-// Список обёрнут в ScrollRect, чтобы строки не вылезали за панель.
+// Стопка карт на столе + панель со списком построек. Один класс обслуживает
+// и колоду (draw pile), и сброс (discard pile) — какая именно стопка, задаётся
+// параметром pile в Setup. CardSpawner создаёт два экземпляра: слева для
+// Draw, справа для Discard. Так оба вида работают одинаково, без дублирования.
+//
+// Что видно на стопке:
+//   • Draw — число карт в доборе (что ещё не в руке/сбросе). Когда добор
+//     кончается, Deck сам перетасовывает сброс обратно в добор — и число
+//     снова становится большим.
+//   • Discard — число карт в сбросе. Растёт по ходу партии, обнуляется при
+//     перетасовке обратно в добор.
+//
+// По клику — модальная панель со списком построек в выбранной стопке.
+// Подписывается на Deck.PilesChanged — обновляет и надпись, и панель.
 public class DeckView : MonoBehaviour
 {
+    /// <summary>Какую стопку показывает эта DeckView.</summary>
+    public enum PileKind { Draw, Discard }
+
     private Deck deck;
+    private PileKind pile;
     private Transform stackTransform;       // видимая стопка на столе
     private Text stackCountText;             // надпись "N" над стопкой
-    private GameObject panel;                // модальная панель "Колода"
+    private GameObject panel;                // модальная панель
     private GameObject dim;                  // затемняющий фон (активен только с панелью)
     private Text panelTitle;
     private Transform panelListRoot;         // контейнер строк (Content)
-    private RectTransform panelListContent;  // RectTransform того же Content
+    private RectTransform panelListContent;  // RectTransform Content
     private ScrollRect panelScroll;          // для сброса прокрутки
     private bool panelOpen;
     private bool initialized;
@@ -27,27 +42,29 @@ public class DeckView : MonoBehaviour
     private const float RowH = 52f;
     private const float RowGap = 6f;
     private const float SidePad = 22f;
-    private const float HeaderH = 64f;       // заголовок + кнопка X
+    private const float HeaderH = 64f;
     private const float CloseBtnSize = 44f;
 
-    private static readonly Color PanelColor = new Color(0.10f, 0.08f, 0.06f, 0.97f);
-    private static readonly Color RowColor = new Color(0.18f, 0.14f, 0.09f, 0.80f);
+    private static readonly Color PanelColor  = new Color(0.10f, 0.08f, 0.06f, 0.97f);
+    private static readonly Color RowColor    = new Color(0.18f, 0.14f, 0.09f, 0.80f);
     private static readonly Color RowAltColor = new Color(0.14f, 0.10f, 0.07f, 0.80f);
-    private static readonly Color TextColor = new Color(0.93f, 0.89f, 0.80f, 1f);
+    private static readonly Color TextColor   = new Color(0.93f, 0.89f, 0.80f, 1f);
     private static readonly Color AccentColor = new Color(0.93f, 0.76f, 0.44f, 1f);
-    private static readonly Color DimColor = new Color(0.50f, 0.46f, 0.36f, 1f);
-    private static readonly Color StackColor = new Color(0.18f, 0.14f, 0.10f, 1f);
-    private static readonly Color BtnColor = new Color(0.40f, 0.28f, 0.14f, 1f);
+    private static readonly Color StackColor  = new Color(0.18f, 0.14f, 0.10f, 1f); // "рубашка"
+    private static readonly Color BtnColor    = new Color(0.40f, 0.28f, 0.14f, 1f);
+    private static readonly Color StackTextColor = new Color(0.05f, 0.05f, 0.05f, 1f);
+    private static readonly Color DiscardTint = new Color(0.32f, 0.18f, 0.10f, 1f);
 
-    public void Setup(Deck deck, Vector3 stackPosition, Vector2 stackSize, Transform parent)
+    public void Setup(Deck deck, PileKind pile, Vector3 stackPosition, Vector2 stackSize, Transform parent)
     {
         this.deck = deck;
+        this.pile = pile;
         BuildStack(stackPosition, stackSize, parent);
         BuildPanel();
         initialized = true;
 
         if (deck != null) deck.PilesChanged += OnPilesChanged;
-        OnPilesChanged();
+        OnPilesChanged(); // первый пересчёт
     }
 
     private void OnDestroy()
@@ -57,7 +74,8 @@ public class DeckView : MonoBehaviour
 
     // Берём префаб Card (правильная ориентация/размер/материал) и снимаем
     // CardHover/CardDrag/CardInfo, чтобы клик по стопке открывал панель,
-    // а не перетаскивал её как карту.
+    // а не перетаскивал её как карту. Для сброса подмешиваем тёплый оттенок,
+    // чтобы визуально отличить от добора.
     private void BuildStack(Vector3 stackPosition, Vector2 stackSize, Transform parent)
     {
         GameObject stackGO;
@@ -67,39 +85,56 @@ public class DeckView : MonoBehaviour
         {
             stackGO = Object.Instantiate(cardPrefab, stackPosition, cardPrefab.transform.rotation, parent);
             stackGO.transform.localScale = new Vector3(stackSize.x, stackSize.y, 1f);
-            stackGO.name = "DeckStack";
+            stackGO.name = pile == PileKind.Discard ? "DiscardStack" : "DeckStack";
 
             foreach (var c in stackGO.GetComponents<Component>())
             {
                 if (c is CardHover || c is CardDrag || c is CardInfo)
                     Object.Destroy(c);
             }
+
+            // Для сброса: чуть подкрашиваем «рубашку», чтобы стопки различались.
+            if (pile == PileKind.Discard)
+            {
+                var visual = stackGO.transform.Find("Visual");
+                if (visual != null)
+                {
+                    var mr = visual.GetComponent<MeshRenderer>();
+                    if (mr != null)
+                    {
+                        Shader lit = Shader.Find("Universal Render Pipeline/Lit");
+                        if (lit != null)
+                        {
+                            var mat = new Material(lit);
+                            mat.SetColor("_BaseColor", DiscardTint);
+                            if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", 0.10f);
+                            mr.sharedMaterial = mat;
+                        }
+                    }
+                }
+            }
         }
         else
         {
-            // Запасной вариант: quad с "рубашкой" карты.
+            // Запасной quad.
             stackGO = GameObject.CreatePrimitive(PrimitiveType.Quad);
             var defaultCol = stackGO.GetComponent<Collider>();
             if (defaultCol != null) Object.Destroy(defaultCol);
 
             stackGO.transform.SetParent(parent, false);
             stackGO.transform.position = stackPosition;
-            // -90° по X: нормаль квада (+Z) смотрит вверх (+Y), как карта на столе.
             stackGO.transform.rotation = Quaternion.Euler(-90f, 0f, 0f);
             stackGO.transform.localScale = new Vector3(stackSize.x, stackSize.y, 1f);
-            stackGO.name = "DeckStack";
+            stackGO.name = pile == PileKind.Discard ? "DiscardStack" : "DeckStack";
 
             Shader lit = Shader.Find("Universal Render Pipeline/Lit");
             MeshRenderer mr = stackGO.GetComponent<MeshRenderer>();
-            if (mr != null)
+            if (mr != null && lit != null)
             {
-                if (lit != null)
-                {
-                    var mat = new Material(lit);
-                    mat.SetColor("_BaseColor", StackColor);
-                    if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", 0.10f);
-                    mr.sharedMaterial = mat;
-                }
+                var mat = new Material(lit);
+                mat.SetColor("_BaseColor", pile == PileKind.Discard ? DiscardTint : StackColor);
+                if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", 0.10f);
+                mr.sharedMaterial = mat;
                 mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 mr.receiveShadows = false;
             }
@@ -111,15 +146,15 @@ public class DeckView : MonoBehaviour
 
         stackTransform = stackGO.transform;
 
-        Transform visual = stackTransform.Find("Visual");
-        if (visual == null) visual = stackTransform;
-        AddCountLabel(visual, stackSize);
+        Transform visualTf = stackTransform.Find("Visual");
+        if (visualTf == null) visualTf = stackTransform;
+        AddCountLabel(visualTf, stackSize);
 
         stackGO.AddComponent<DeckStackClick>().Init(this);
     }
 
-    // Надпись "N" — тот же шаблон, что CardFactory.AddFace: Canvas в world
-    // space + localRotation (0, 0, 180), чтобы текст читался с экрана.
+    // Надпись "N" — тот же шаблон, что CardFactory.AddFace. Светлый текст,
+    // чтобы читался на тёмной рубашке.
     private void AddCountLabel(Transform visual, Vector2 stackSize)
     {
         GameObject faceGO = new GameObject("DeckCountFace");
@@ -141,7 +176,7 @@ public class DeckView : MonoBehaviour
         stackCountText = textGO.AddComponent<Text>();
         stackCountText.font = BuiltInUiFont.Load();
         stackCountText.fontSize = 56;
-        stackCountText.color = new Color(0.05f, 0.05f, 0.05f, 1f);
+        stackCountText.color = StackTextColor;
         stackCountText.alignment = TextAnchor.MiddleCenter;
         stackCountText.raycastTarget = false;
         var textRect = stackCountText.rectTransform;
@@ -159,13 +194,11 @@ public class DeckView : MonoBehaviour
         canvas.sortingOrder = 1100;
         canvasGO.AddComponent<GraphicRaycaster>();
 
-        // Затемняющий фон. Активен ТОЛЬКО вместе с панелью, иначе перекрывает
-        // клики по картам/доске.
         var dimGO = new GameObject("Dim");
         dimGO.transform.SetParent(canvasGO.transform, false);
         var dimImg = dimGO.AddComponent<Image>();
         dimImg.color = new Color(0f, 0f, 0f, 0.55f);
-        dimImg.raycastTarget = true; // клик по фону закрывает
+        dimImg.raycastTarget = true;
         var dimRect = dimImg.rectTransform;
         dimRect.anchorMin = Vector2.zero;
         dimRect.anchorMax = Vector2.one;
@@ -198,7 +231,6 @@ public class DeckView : MonoBehaviour
         tRect.offsetMin = new Vector2(SidePad, -HeaderH - 6f);
         tRect.offsetMax = new Vector2(-SidePad - CloseBtnSize - 8f, -10f);
 
-        // Кнопка "X" в правом верхнем углу панели.
         var btnGO = new GameObject("CloseBtn");
         btnGO.transform.SetParent(panel.transform, false);
         var btnImg = btnGO.AddComponent<Image>();
@@ -236,10 +268,6 @@ public class DeckView : MonoBehaviour
         dimButton.navigation = nav;
         dimButton.onClick.AddListener(Close);
 
-        // --- ScrollRect: Viewport -> Content ---
-        // RectMask2D обрезает строки по границам viewport, ScrollRect катает
-        // Content вертикально. Высоту Content задаём вручную в RebuildPanel,
-        // поэтому ContentSizeFitter тут не нужен.
         var scrollGO = new GameObject("ListScroll");
         scrollGO.transform.SetParent(panel.transform, false);
         panelScroll = scrollGO.AddComponent<ScrollRect>();
@@ -254,8 +282,6 @@ public class DeckView : MonoBehaviour
         panelScroll.movementType = ScrollRect.MovementType.Clamped;
         panelScroll.scrollSensitivity = 40f;
 
-        // Viewport с маской. raycastTarget = true нужен, чтобы колесо мыши
-        // доходило до ScrollRect.
         var viewportGO = new GameObject("Viewport");
         viewportGO.transform.SetParent(scrollGO.transform, false);
         var viewportImg = viewportGO.AddComponent<Image>();
@@ -268,7 +294,6 @@ public class DeckView : MonoBehaviour
         var mask = viewportGO.AddComponent<RectMask2D>();
         mask.padding = Vector4.zero;
 
-        // Content: растёт вниз, строки кладутся с anchoredPosition = -y.
         var contentGO = new GameObject("Content");
         contentGO.transform.SetParent(viewportGO.transform, false);
         var contentRt = contentGO.AddComponent<RectTransform>();
@@ -292,7 +317,6 @@ public class DeckView : MonoBehaviour
     private void Update()
     {
         if (!initialized) return;
-
         if (panelOpen && UnityEngine.InputSystem.Keyboard.current != null
             && UnityEngine.InputSystem.Keyboard.current.escapeKey.wasPressedThisFrame)
             Close();
@@ -316,15 +340,24 @@ public class DeckView : MonoBehaviour
         if (BoardTooltip.Instance != null) BoardTooltip.Instance.Hide();
     }
 
+    // Колода изменилась — обновляем надпись на стопке (свой счётчик по pile)
+    // и (если открыта) панель.
     private void OnPilesChanged()
     {
         if (!initialized) return;
 
-        int inDraw = deck != null ? deck.DrawPile.Count : 0;
+        int count = CurrentPileCount();
         if (stackCountText != null)
-            stackCountText.text = inDraw.ToString();
+            stackCountText.text = count.ToString();
 
         if (panelOpen) RebuildPanel();
+    }
+
+    // Сколько карт в той стопке, которую мы показываем.
+    private int CurrentPileCount()
+    {
+        if (deck == null) return 0;
+        return pile == PileKind.Discard ? deck.DiscardPile.Count : deck.DrawPile.Count;
     }
 
     private void RebuildPanel()
@@ -337,16 +370,18 @@ public class DeckView : MonoBehaviour
             if (child != null) Object.Destroy(child.gameObject);
         }
 
-        // Группируем карты по BuildingData (по ссылке SO — уникальные объекты).
+        // Группируем карты по BuildingData только в своей стопке. Для Draw
+        // показываем добор; для Discard — сброс. Если в стопке пусто — список
+        // пустой, заголовок скажет «0 карт».
         var groups = new Dictionary<BuildingData, int>();
-        foreach (Card c in deck.DrawPile) AddTo(groups, c);
-        foreach (Card c in deck.Hand) AddTo(groups, c);
-        foreach (Card c in deck.DiscardPile) AddTo(groups, c);
+        IReadOnlyList<Card> source = pile == PileKind.Discard ? deck.DiscardPile : deck.DrawPile;
+        foreach (Card c in source) AddTo(groups, c);
 
+        int total = CurrentPileCount();
+        string pileName = pile == PileKind.Discard ? "Сброс" : "Колода";
         if (panelTitle != null)
-            panelTitle.text = $"Колода ({deck.TotalCards} карт)";
+            panelTitle.text = $"{pileName} ({total} карт)";
 
-        // Сортируем: по типу, потом по имени — так удобнее читать.
         var entries = new List<KeyValuePair<BuildingData, int>>(groups);
         entries.Sort((a, b) =>
         {
@@ -363,15 +398,12 @@ public class DeckView : MonoBehaviour
             y += RowH + RowGap;
         }
 
-        // ContentSizeFitter не учтёт строки (они позиционируются вручную),
-        // поэтому высоту Content задаём сами. Без зазора после последней строки.
         if (panelListContent != null)
         {
             float h = entries.Count > 0 ? y - RowGap : 0f;
             panelListContent.sizeDelta = new Vector2(panelListContent.sizeDelta.x, h);
         }
 
-        // Сбросить прокрутку вверх при открытии / перестройке.
         if (panelScroll != null)
             panelScroll.verticalNormalizedPosition = 1f;
     }
@@ -392,7 +424,7 @@ public class DeckView : MonoBehaviour
         var go = new GameObject("Row_" + data.DisplayName);
         var img = go.AddComponent<Image>();
         img.color = (index & 1) == 0 ? RowColor : RowAltColor;
-        img.raycastTarget = true; // для тултипа по наведению
+        img.raycastTarget = true;
         var rect = img.rectTransform;
         rect.anchorMin = new Vector2(0f, 1f);
         rect.anchorMax = new Vector2(1f, 1f);
@@ -452,7 +484,7 @@ public class DeckView : MonoBehaviour
     }
 }
 
-// Тултип при наведении на строку списка колоды — через BoardTooltip.
+// Тултип при наведении на строку списка — через BoardTooltip.
 public class DeckRowHover : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler
 {
     private BuildingData data;
@@ -471,7 +503,7 @@ public class DeckRowHover : MonoBehaviour, IPointerEnterHandler, IPointerExitHan
     }
 }
 
-// Клик-приёмник на стопке колоды. Отдельный класс — одна ответственность.
+// Клик-приёмник на стопке. Отдельный класс — одна ответственность.
 public class DeckStackClick : MonoBehaviour, IPointerDownHandler
 {
     private DeckView owner;
