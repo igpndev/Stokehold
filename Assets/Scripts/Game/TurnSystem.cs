@@ -148,8 +148,9 @@ public class TurnSystem : MonoBehaviour
         if (data == null || gold < data.Price) return false;
 
         gold -= data.Price;
-        deck.Discard(new BuildingCard(data));
-        Debug.Log($"Магазин: куплена постройка «{data.DisplayName}» за {data.Price} золота, карта в сбросе. Осталось {gold}.");
+        deck.AddToDrawPile(new BuildingCard(data));
+        deck.Shuffle(); // карта попадает в случайное место добора; без этой строки она ляжет сверху
+        Debug.Log($"Магазин: куплена постройка «{data.DisplayName}» за {data.Price} золота, карта в доборе. Осталось {gold}.");
         Refresh();
         return true;
     }
