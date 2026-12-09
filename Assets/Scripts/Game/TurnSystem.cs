@@ -21,15 +21,26 @@ using Stokehold.Core;
 //     — один раз в конце раунда, поверх очков за все ходы раунда;
 //   • ExtraEnergy — прибавка к энергии каждого хода, читается из
 //     PassiveInventory.EnergyBonus (хранится отдельно, не в Effects-цикле).
+//
+// Золото (магазин — ShopUI): в конце раунда +GoldPerRound и ещё по 1 за каждые
+// PointsPerGold очков, набранных за раунд. Покупки: TryBuyBuilding — копия карты
+// в сброс колоды, TryBuyPassive — предмет в слот инвентаря.
+// Dev-читы: "P" — бесплатная пассивка из каталога, "G" — +CheatGold золота.
 public class TurnSystem : MonoBehaviour
 {
     private const int BaseEnergyPerTurn = 3; // базовая энергия (карт) на ход
     private const int TurnsPerRound = 7;    // ходов в одном раунде
     private const int CopiesPerBuilding = 2; // сколько копий каждой постройки в стартовой колоде
     private const int DefaultHandSize = 4;  // рука по умолчанию для старых перегрузок Setup
+    private const int GoldPerRound = 6;     // золото за завершённый раунд
+    private const int PointsPerGold = 10;   // каждые столько очков за раунд приносят ещё 1 золото
+    private const int CheatGold = 10;       // сколько золота выдаёт dev-ключ "G"
 
     /// <summary>Рука дополнилась: добрана пачка карт (начало партии или хода).</summary>
     public event Action<IReadOnlyList<Card>> CardsDrawn;
+
+    /// <summary>Раунд завершён, золото за него начислено и начат новый ход.</summary>
+    public event Action RoundEnded;
 
     private BoardGrid grid;
     private Deck deck;
@@ -40,10 +51,14 @@ public class TurnSystem : MonoBehaviour
     private int roundsCompleted; // завершённых раундов
     private int score;            // очки за всю партию (постройки + пассивки)
     private int scoreThisRound;   // очки, набранные в текущем раунде (для RoundMultiplier)
+    private int gold;             // золото: награда за раунды, тратится в магазине
     private int energyLeft;
     private Text label;
 
     public int Score { get { return score; } }
+
+    /// <summary>Золото игрока: начисляется за раунды, тратится в магазине.</summary>
+    public int Gold { get { return gold; } }
 
     /// <summary>Колода партии: добор, рука, сброс.</summary>
     public Deck Cards { get { return deck; } }
@@ -97,6 +112,53 @@ public class TurnSystem : MonoBehaviour
         return true;
     }
 
+    // Покупка в магазине. Золото списывается, копия карты уходит в сброс колоды —
+    // в руку она придёт, когда сброс перетасуют обратно в добор.
+    // false — не хватило золота, золото не тронуто.
+    public bool TryBuyBuilding(BuildingData data)
+    {
+        if (data == null || gold < data.Price) return false;
+
+        gold -= data.Price;
+        deck.Discard(new BuildingCard(data));
+        Debug.Log($"Магазин: куплена постройка «{data.DisplayName}» за {data.Price} золота, карта в сбросе. Осталось {gold}.");
+        Refresh();
+        return true;
+    }
+
+    // Покупка пассивки: занимает слот инвентаря и действует до конца партии.
+    // false — не хватило золота, нет свободного слота или такая пассивка уже куплена.
+    public bool TryBuyPassive(ItemData item)
+    {
+        if (item == null || passives == null || gold < item.Price) return false;
+        if (passives.Contains(item) || passives.IsFull) return false;
+
+        gold -= item.Price;
+        passives.TryAdd(item); // инвентарь сообщит подписчикам (Changed) — золото уже списано
+        Debug.Log($"Магазин: куплена пассивка «{item.DisplayName}» за {item.Price} золота. Осталось {gold}.");
+        Refresh();
+        return true;
+    }
+
+    // Сколько копий постройки в колоде (добор + рука + сброс) — для подписи в магазине.
+    public int CountCopies(BuildingData data)
+    {
+        int count = 0;
+        CountCopies(deck.DrawPile, data, ref count);
+        CountCopies(deck.Hand, data, ref count);
+        CountCopies(deck.DiscardPile, data, ref count);
+        return count;
+    }
+
+    private static void CountCopies(IReadOnlyList<Card> pile, BuildingData data, ref int count)
+    {
+        foreach (Card card in pile)
+        {
+            var building = card as BuildingCard;
+            if (building != null && building.Data == data) count++;
+        }
+    }
+
     private void Update()
     {
         if (Keyboard.current == null) return;
@@ -104,8 +166,9 @@ public class TurnSystem : MonoBehaviour
         if (Keyboard.current.spaceKey.wasPressedThisFrame)
             EndTurn();
 
-        // Dev-ключ: "P" — выдать очередную пассивку из каталога (для теста без магазина).
-        // Когда магазин будет готов, этот блок можно удалить.
+        // Dev-читы для проверки (перед сдачей удалить):
+        //   "P" — выдать пассивку из каталога бесплатно, в инвентарь как из магазина;
+        //   "G" — добавить золото, чтобы проверять магазин без отыгрыша раунда.
         if (Keyboard.current.pKey.wasPressedThisFrame && passives != null && !passives.IsFull)
         {
             ItemData[] catalog = PassiveCatalogAsset.Load();
@@ -114,10 +177,17 @@ public class TurnSystem : MonoBehaviour
                 ItemData pick = null;
                 foreach (ItemData it in catalog)
                     if (it != null && !passives.Contains(it)) { pick = it; break; }
-                if (pick == null) pick = catalog[0]; // все уже куплены — повторяем первую (для теста)
+                if (pick == null) pick = catalog[0]; // все уже выданы — повторяем первую
                 if (passives.TryAdd(pick))
                     Debug.Log($"[dev] Выдана пассивка: {pick.DisplayName}");
             }
+        }
+
+        if (Keyboard.current.gKey.wasPressedThisFrame)
+        {
+            gold += CheatGold;
+            Debug.Log($"[dev] +{CheatGold} золота, всего {gold}.");
+            Refresh();
         }
     }
 
@@ -135,13 +205,17 @@ public class TurnSystem : MonoBehaviour
 
         turnsTaken++;
         totalTurns++;
-        if (turnsTaken >= TurnsPerRound)
+        bool roundEnded = turnsTaken >= TurnsPerRound;
+        if (roundEnded)
         {
             int roundPassiveBonus = ApplyRoundPassives();
             score += roundPassiveBonus;
             scoreThisRound += roundPassiveBonus;
 
-            Debug.Log($"Раунд {roundsCompleted + 1} завершён: +{scoreThisRound} очков за раунд (из них пассивки: {roundPassiveBonus}), всего {score}.");
+            // Золото за раунд: фиксированная часть плюс надбавка за очки, набранные за раунд
+            int roundGold = GoldPerRound + Mathf.Max(0, scoreThisRound) / PointsPerGold;
+            Debug.Log($"Раунд {roundsCompleted + 1} завершён: +{scoreThisRound} очков за раунд (из них пассивки: {roundPassiveBonus}), всего {score}. Золото: +{roundGold}, всего {gold + roundGold}.");
+            gold += roundGold;
             scoreThisRound = 0;
             turnsTaken = 0;
             roundsCompleted++;
@@ -150,6 +224,9 @@ public class TurnSystem : MonoBehaviour
         energyLeft = EnergyPerTurn; // начинается новый ход (с учётом ExtraEnergy)
         DrawToFullHand();           // добор руки (Deck сам перетасует сброс, когда добор кончится)
         Refresh();
+
+        // Событие в самом конце: подписчики (магазин) видят уже начисленное золото
+        if (roundEnded && RoundEnded != null) RoundEnded();
     }
 
     // Добор в начале хода: рука заполняется до handSize. Когда добор кончился,
@@ -353,6 +430,6 @@ public class TurnSystem : MonoBehaviour
     private void Refresh()
     {
         if (label != null)
-            label.text = $"Раунд: {roundsCompleted + 1}   Ход: {turnsTaken + 1}/{TurnsPerRound}   Энергия: {energyLeft}/{EnergyPerTurn}   Очки: {score}";
+            label.text = $"Раунд: {roundsCompleted + 1}   Ход: {turnsTaken + 1}/{TurnsPerRound}   Энергия: {energyLeft}/{EnergyPerTurn}   Очки: {score}   Золото: {gold}";
     }
 }

@@ -26,6 +26,9 @@ namespace Stokehold
         [Header("Effects")]
         [SerializeField] private List<EffectEntry> effects = new List<EffectEntry>();
 
+        [Header("Shop")]
+        [SerializeField, Min(0)] private int price = 4; // цена в золоте в магазине
+
         public string DisplayName => displayName;
         public BuildingType Type => type;
         public int EnergyCost => energyCost;
@@ -36,6 +39,7 @@ namespace Stokehold
         public int Radius => radius;
         public RadiusShape Shape => radiusShape;
         public int Cooldown => cooldown;
+        public int Price => price;
 
         // Попадает ли клетка "to" в радиус здания, стоящего в клетке "from".
         // Сама клетка "from" в радиус не входит.

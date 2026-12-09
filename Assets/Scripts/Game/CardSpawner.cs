@@ -13,7 +13,7 @@ using Stokehold.Core;
 // партию и передаётся в TurnSystem.Setup(grid, handSize, inventory) — TurnSystem
 // применяет пассивки в конце хода/раунда. Рядом со счётчиком хода поднимается
 // PassiveBar (UI в правом верхнем углу): он слушает inventory.Changed и сам
-// перерисовывается, когда пассивку купят в магазине или выдадут клавишей "P".
+// перерисовывается, когда пассивку купят в магазине или выдадут dev-ключом "P".
 public class CardSpawner : MonoBehaviour
 {
     [Header("Стол")]
@@ -125,7 +125,7 @@ public class CardSpawner : MonoBehaviour
         gridView.Build(grid);
 
         // Инвентарь пассивок: один на всю партию, читается TurnSystem-ом и
-        // магазином (когда будет готов). Слотов столько, сколько укажешь в инспекторе.
+        // магазином. Слотов столько, сколько укажешь в инспекторе.
         passives = new PassiveInventory { MaxSlots = Mathf.Max(1, passiveSlots) };
 
         // Ходы с колодой: физическая рука повторяет логическую — по событиям TurnSystem
@@ -138,6 +138,12 @@ public class CardSpawner : MonoBehaviour
         barGO.transform.SetParent(transform, false);
         var bar = barGO.AddComponent<PassiveBar>();
         bar.Setup(passives);
+
+        // Магазин: панель слева. Продаёт постройки (карта уходит в сброс колоды) и
+        // пассивки (в инвентарь) за золото; сам открывается в конце раунда.
+        var shopGO = new GameObject("Shop");
+        shopGO.transform.SetParent(transform, false);
+        shopGO.AddComponent<ShopUI>().Setup(turns, passives);
 
         // Тултип-подсказка: создаём заранее, чтобы при первом наведении не создавать
         // Canvas синхронно (может дать лаг первого наведения). Сразу скрыт.

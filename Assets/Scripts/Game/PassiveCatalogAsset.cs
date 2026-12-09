@@ -4,8 +4,8 @@ using UnityEngine;
 namespace Stokehold
 {
     // Список всех доступных пассивок в игре. Ассет: Assets/Resources/Data/PassiveCatalog.asset.
-    // Магазин читает из него список предложений; TurnSystem по клавише "P" (dev-ключ)
-    // выдаёт пассивки из этого же каталога для теста до того, как магазин готов.
+    // Магазин (ShopUI) читает из него список предложений; dev-ключ "P" выдаёт
+    // пассивки из этого же каталога бесплатно.
     [CreateAssetMenu(fileName = "PassiveCatalog", menuName = "Stokehold/Passive Catalog")]
     public class PassiveCatalogAsset : ScriptableObject
     {
