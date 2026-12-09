@@ -1,65 +1,126 @@
+using System;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 using UnityEngine.UI;
 
 namespace Stokehold
 {
-    // Магазин: панель слева, выезжает по клику на ярлык у левого края экрана, клавишей M
-    // или сама — в конце раунда, когда начислено золото. Продаёт постройки (копия карты
-    // уходит в сброс колоды) и пассивки (в слот инвентаря, до конца партии).
+    // Магазин-лавка: панель слева, внутри две деревянные полки. На полках лежит
+    // случайный товар карточками: сверху постройки (карта уходит в сброс колоды),
+    // снизу пассивки (слот инвентаря до конца партии). Каждая карточка чуть
+    // наклонена, под ней бирка с ценой, купленный товар накрывается табличкой
+    // "ПРОДАНО". В конце раунда товар раскладывается на полки заново.
     //
-    // UI собран из кода, как PassiveBar: обычный Canvas (ScreenSpaceOverlay,
-    // sortingOrder 950 — выше полосы пассивок (900), ниже HUD-текста (1000)).
-    // Правила покупки (золото, колода, слоты) — в TurnSystem, здесь только показ.
+    // Раскладка подстраивается под экран: панель занимает почти всю высоту, её ширина
+    // ограничена MaxPanelWidth, а все размеры макета умножаются на k = ширина панели /
+    // DesignWidth. Так на маленьком окне Game (где CanvasScaler ужимает весь canvas)
+    // текст остаётся читаемым. Пересчёт — при первом кадре и при изменении окна.
+    //
+    // UI собран из кода, как PassiveBar: Canvas ScreenSpaceOverlay, sortingOrder 950
+    // (выше полосы пассивок 900, ниже HUD-текста 1000). Правила покупки — золото,
+    // колода, слоты — в TurnSystem; здесь только показ и раскладка товара.
     public class ShopUI : MonoBehaviour
     {
-        private const float PanelWidth = 560f;       // ширина панели
-        private const float PanelTopMargin = 100f;   // отступ сверху: под строкой "Раунд / Ход / ..." из TurnSystem
-        private const float PanelBottomMargin = 40f; // отступ снизу
-        private const float TabWidth = 44f;          // ярлык на правом краю панели: по нему её открывают и закрывают
+        private const float MaxPanelWidth = 840f;    // шире не делаем даже на большом экране
+        private const float MinPanelWidth = 360f;
+        private const float EdgeMargin = 74f;        // справа оставляем место под ярлык, если экран уже панели
+        private const float PanelTopMargin = 72f;    // отступ сверху: под строкой "Раунд / Ход / ..." из TurnSystem
+        private const float PanelBottomMargin = 24f;
+        private const float TabWidth = 44f;
         private const float SlideSpeed = 10f;        // скорость выезда: больше — резче
-        private const float RowHeight = 90f;
         private const int CanvasOrder = 950;
 
+        // Макет ниже задан для панели шириной DesignWidth; реальные размеры — × k.
+        private const float DesignWidth = 560f;
+        private const float HeaderHeight = 84f;      // шапка: название и золото
+        private const float ShelfGap = 14f;          // между полками
+        private const float StatusRow = 46f;         // строка-статус внизу (с запасом на свисающие бирки)
+        private const float DesignFitHeight = 760f;  // при такой высоте макет шириной 560 помещается целиком
+        private const float SidePadding = 24f;       // поля полки слева и справа
+        private const float SlotGap = 22f;           // между карточками
+        private const float CaptionRow = 30f;        // строка подписи полки
+        private const float PlankHeight = 14f;       // доска полки
+        private const float CardAspect = 1.4f;       // карточка не выше, чем ширина × 1.4
+        private const int ShelfCount = 2;
+        private const int SlotsPerShelf = 3;
+
         private static readonly Color PanelColor = new Color(0.13f, 0.09f, 0.06f, 0.97f);
-        private static readonly Color RowColor = new Color(0.21f, 0.15f, 0.10f, 1f);
-        private static readonly Color AccentColor = new Color(0.83f, 0.62f, 0.30f, 1f);
+        private static readonly Color AccentColor = new Color(0.83f, 0.62f, 0.30f, 1f); // латунь
+        private static readonly Color TagColor = new Color(0.93f, 0.76f, 0.44f, 1f);    // светлая латунь бирки цены
+        private static readonly Color TagDimColor = new Color(0.80f, 0.50f, 0.40f, 1f); // терракота: товар не по карману
         private static readonly Color TextColor = new Color(0.93f, 0.89f, 0.80f, 1f);
         private static readonly Color MutedColor = new Color(0.72f, 0.66f, 0.56f, 1f);
-        private static readonly Color InkColor = new Color(0.14f, 0.11f, 0.08f, 1f);
         private static readonly Color GoldColor = new Color(1f, 0.84f, 0.35f, 1f);
-        private static readonly Color ShortageColor = new Color(0.95f, 0.47f, 0.40f, 1f);
+        private static readonly Color ShortageColor = new Color(0.95f, 0.47f, 0.40f, 1f); // яркий красный для строки статуса
+
+        // Карточки: пергамент с тёмной кромкой. Постройки — тёплый беж, пассивки —
+        // приглушённый зелёный, чтобы полки различались с первого взгляда.
+        private static readonly Color BuildingRim = new Color(0.36f, 0.25f, 0.15f, 1f);
+        private static readonly Color BuildingFace = new Color(0.87f, 0.80f, 0.65f, 1f);
+        private static readonly Color PassiveRim = new Color(0.30f, 0.36f, 0.19f, 1f);
+        private static readonly Color PassiveFace = new Color(0.80f, 0.84f, 0.67f, 1f);
+        private static readonly Color InkColor = new Color(0.16f, 0.12f, 0.08f, 1f);
+        private static readonly Color InkMuted = new Color(0.40f, 0.31f, 0.21f, 1f);
+        private static readonly Color ShortageInk = new Color(0.58f, 0.16f, 0.10f, 1f);
+        private static readonly Color SoldColor = new Color(0.08f, 0.06f, 0.05f, 0.84f);
 
         // Кнопки с Navigation.None не берут фокус при клике: Space после покупки
         // не повторит её, а закончит ход, как обычно.
         private static readonly Navigation NoNavigation = new Navigation { mode = Navigation.Mode.None };
 
-        // Одна строка товара: постройка (Building задан) или пассивка (Item задан).
-        private class Offer
+        // Место на полке: либо постройка (Building задан), либо пассивка (Item).
+        private class ShelfSlot
         {
+            public bool IsBuildingShelf;
             public BuildingData Building;
             public ItemData Item;
-            public Button BuyButton;
-            public Text BuyLabel;
-            public Text PriceText;
-            public Text NoteText;
+            public bool Sold;               // куплен в этом раунде — до новой раскладки
+            public RectTransform Root;      // точка на доске, на которой стоит карточка
+            public RectTransform Card;      // сама карточка (наклонена)
+            public RectTransform Face;
+            public RectTransform Plaque;    // латунная плашка с первой буквой названия
+            public RectTransform Tag;       // бирка с ценой под карточкой
+            public GameObject SoldMark;
+            public Text NameText;
+            public Text DescText;
+            public Text LetterText;
+            public Text TagText;
+            public Text SoldText;
+            public CanvasGroup Group;
+            public Button Button;
 
             public int Price { get { return Building != null ? Building.Price : Item.Price; } }
             public string Title { get { return Building != null ? Building.DisplayName : Item.DisplayName; } }
+            public string Description { get { return Building != null ? Building.Description : Item.Description; } }
         }
 
         private TurnSystem turns;
         private PassiveInventory passives;
+        private Canvas shopCanvas;
+        private RectTransform canvasRect;
         private RectTransform panel;        // сама панель, ездит влево-вправо
-        private RectTransform contentRoot;  // столбец строк внутри прокрутки
         private Vector2 shownPosition;
         private Vector2 hiddenPosition;
+        private Vector2 laidOutFor = -Vector2.one; // размер canvas, под который разложено
         private bool isOpen;
+        private Text titleText;
         private Text goldText;
         private Text statusText;
+        private readonly RectTransform[] shelfAreas = new RectTransform[ShelfCount];
+        private readonly Text[] captions = new Text[ShelfCount];
+        private readonly Text[] hints = new Text[ShelfCount];
+        private readonly RectTransform[] planks = new RectTransform[ShelfCount];
+        private readonly ShelfSlot[][] shelfSlots = new ShelfSlot[ShelfCount][];
+        private readonly System.Random rng = new System.Random(Guid.NewGuid().GetHashCode());
         private int shownGold = -1; // золото на момент последнего Refresh: чит "G" меняет его без покупок
-        private readonly List<Offer> offers = new List<Offer>();
+
+        // Общие спрайты: белый скруглённый прямоугольник (тонируется под всё, чему
+        // нужны мягкие углы) и доска полки с волокнами. Создаются лениво.
+        private Sprite shape;
+        private Sprite plank;
 
         public bool IsOpen { get { return isOpen; } }
 
@@ -69,24 +130,29 @@ namespace Stokehold
             passives = passiveInventory;
 
             BuildPanel();
-            BuildOffers();
-            if (turns != null) turns.RoundEnded += Open;
+            if (turns != null) turns.RoundEnded += RestockAndOpen;
             if (passives != null) passives.Changed += Refresh;
+            if (turns != null && turns.Cards != null) turns.Cards.PilesChanged += Refresh;
 
+            Restock();
             SetOpen(false);
-            panel.anchoredPosition = hiddenPosition; // при старте спрятана, без анимации
-            Refresh();
         }
 
         private void OnDestroy()
         {
-            if (turns != null) turns.RoundEnded -= Open;
+            if (turns != null) turns.RoundEnded -= RestockAndOpen;
             if (passives != null) passives.Changed -= Refresh;
+            if (turns != null && turns.Cards != null) turns.Cards.PilesChanged -= Refresh;
         }
 
         private void Update()
         {
             if (panel == null) return;
+
+            // Раскладка подстраивается под экран: в первом кадре (когда CanvasScaler уже
+            // применил масштаб) и если окно изменили по ходу игры
+            Vector2 canvasSize = CanvasSize();
+            if (canvasSize != laidOutFor) ApplyLayout(canvasSize);
 
             Keyboard keyboard = Keyboard.current;
             if (keyboard != null)
@@ -107,85 +173,336 @@ namespace Stokehold
             panel.anchoredPosition = Vector2.Lerp(current, target, k);
         }
 
-        public void Toggle()
-        {
-            SetOpen(!isOpen);
-        }
-
-        public void Open()
-        {
-            SetOpen(true);
-        }
-
-        public void Close()
-        {
-            SetOpen(false);
-        }
+        public void Toggle() { SetOpen(!isOpen); }
+        public void Open() { SetOpen(true); }
+        public void Close() { SetOpen(false); }
 
         private void SetOpen(bool open)
         {
             isOpen = open;
             if (open)
             {
-                statusText.text = "";
+                SetStatus("", MutedColor);
                 Refresh();
             }
         }
 
-        private void OnTabClicked()
+        // Конец раунда: товар раскладывается заново и лавка сама выезжает
+        private void RestockAndOpen()
         {
-            Toggle();
+            Restock();
+            Open();
         }
 
-        // Покупка: правила и списание золота — в TurnSystem, панель только показывает итог.
-        private void Buy(Offer offer)
+        // Покупка: правила и списание золота — в TurnSystem, лавка только показывает
+        // итог. Отказ должен быть заметен сразу: яркая строка статуса и мигающая
+        // бирка цены на той карточке, которую не хватило купить.
+        private void Buy(ShelfSlot slot)
         {
-            if (turns == null) return;
+            if (turns == null || slot.Sold) return;
 
-            bool isBuilding = offer.Building != null;
-            bool bought = isBuilding ? turns.TryBuyBuilding(offer.Building) : turns.TryBuyPassive(offer.Item);
+            bool isBuilding = slot.Building != null;
+            bool bought = isBuilding ? turns.TryBuyBuilding(slot.Building) : turns.TryBuyPassive(slot.Item);
             if (bought)
-                statusText.text = isBuilding
-                    ? "Куплено: " + offer.Title + ". Карта ушла в сброс колоды."
-                    : "Куплено: " + offer.Title + ".";
+            {
+                slot.Sold = true;
+                SetStatus(isBuilding
+                    ? "Куплено: " + slot.Title + ". Карта ушла в сброс колоды."
+                    : "Куплено: " + slot.Title + ".", GoldColor);
+            }
             else
-                statusText.text = "Не хватает золота: нужно " + offer.Price + ", есть " + turns.Gold + ".";
+            {
+                SetStatus("Не хватает золота: нужно " + slot.Price + ", есть " + turns.Gold + ".", ShortageColor);
+                if (tagFlash != null) StopCoroutine(tagFlash);
+                tagFlash = StartCoroutine(FlashTag(slot));
+            }
 
             Refresh();
         }
 
-        // Обновить золото и строки: цена краснеет, когда денег не хватает; пассивка,
-        // которая уже куплена или для которой нет слота, — с неактивной кнопкой.
+        private Coroutine tagFlash; // текущий сигнал "не хватило" — новый перебивает старый
+
+        // Бирка цены трижды мигает красным и возвращается к своему цвету
+        private System.Collections.IEnumerator FlashTag(ShelfSlot slot)
+        {
+            Text tag = slot.TagText;
+            if (tag == null) yield break;
+            Color normal = tag.color;
+            Color alarm = new Color(1f, 0.35f, 0.25f, 1f);
+            for (int i = 0; i < 3; i++)
+            {
+                tag.color = alarm;
+                yield return new WaitForSecondsRealtime(0.12f);
+                tag.color = normal;
+                yield return new WaitForSecondsRealtime(0.12f);
+            }
+        }
+
+        private void SetStatus(string message, Color color)
+        {
+            if (statusText == null) return;
+            statusText.text = message;
+            statusText.color = color;
+        }
+
+        // Обновить золото и полки: цены краснеют, когда денег не хватает; купленное
+        // накрывается табличкой, уже купленная пассивка тускнеет с биркой "Куплено".
         private void Refresh()
         {
             int gold = turns != null ? turns.Gold : 0;
             shownGold = gold;
             goldText.text = "Золото: " + gold;
 
-            foreach (Offer offer in offers)
+            foreach (ShelfSlot[] row in shelfSlots)
             {
-                offer.PriceText.color = offer.Price <= gold ? GoldColor : ShortageColor;
-                if (offer.Item == null)
+                if (row == null) continue;
+                foreach (ShelfSlot slot in row)
                 {
-                    offer.NoteText.text = "в колоде: " + (turns != null ? turns.CountCopies(offer.Building) : 0);
-                    continue;
-                }
+                if (slot.Building == null && slot.Item == null) continue;
 
-                bool owned = passives != null && passives.Contains(offer.Item);
-                bool noSlot = passives == null || passives.IsFull;
-                offer.BuyLabel.text = owned ? "Куплено" : noSlot ? "Нет места" : "Купить";
-                offer.BuyButton.interactable = !owned && !noSlot;
+                // Товар не по карману видно заранее: бирка терракотовая, цена тёмно-красная
+                bool affordable = slot.Price <= gold;
+                slot.TagText.color = affordable ? InkColor : ShortageInk;
+                Image tagImage = slot.Tag != null ? slot.Tag.GetComponent<Image>() : null;
+                if (tagImage != null) tagImage.color = affordable ? TagColor : TagDimColor;
+
+                if (slot.Sold)
+                    {
+                        slot.SoldMark.SetActive(true);
+                        slot.Button.interactable = false;
+                        continue;
+                    }
+
+                    slot.SoldMark.SetActive(false);
+                    if (slot.Item == null)
+                    {
+                        slot.Button.interactable = true;
+                        continue;
+                    }
+
+                    bool owned = passives != null && passives.Contains(slot.Item);
+                    bool noSlot = passives == null || passives.IsFull;
+                    slot.TagText.text = owned ? "Куплено" : noSlot ? "Нет места" : slot.Item.Price + " зол.";
+                    slot.Button.interactable = !owned && !noSlot;
+                    slot.Group.alpha = owned ? 0.55f : 1f;
+                }
             }
         }
 
-        // Холст, панель, ярлык для выдвижения, шапка с золотом и список товаров.
+        // --- раскладка товара ---
+
+        // Новая партия товара: на каждое место полки — случайная постройка или
+        // пассивка, без повторов внутри одной полки. Вызывается при старте и в конце
+        // каждого раунда.
+        private void Restock()
+        {
+            var buildings = new List<BuildingData>();
+            foreach (BuildingData data in BuildingCatalogAsset.Load())
+                if (data != null) buildings.Add(data);
+            Shuffle(buildings);
+
+            var items = new List<ItemData>();
+            foreach (ItemData item in PassiveCatalogAsset.Load())
+                if (item != null) items.Add(item);
+            Shuffle(items);
+
+            int buildingIndex = 0;
+            int itemIndex = 0;
+            foreach (ShelfSlot[] row in shelfSlots)
+            {
+                if (row == null) continue;
+                foreach (ShelfSlot slot in row)
+                {
+                    slot.Sold = false;
+                    if (slot.IsBuildingShelf)
+                    {
+                        slot.Building = buildingIndex < buildings.Count ? buildings[buildingIndex++] : null;
+                        slot.Item = null;
+                    }
+                    else
+                    {
+                        slot.Item = itemIndex < items.Count ? items[itemIndex++] : null;
+                        slot.Building = null;
+                    }
+
+                    // Товар переложили: новый наклон и небольшая сдвижка по высоте
+                    slot.Card.localEulerAngles = new Vector3(0f, 0f, NextTilt());
+                    slot.Card.anchoredPosition = new Vector2(0f, rng.Next(0, 5));
+                    RedrawCard(slot);
+                }
+            }
+
+            Refresh();
+        }
+
+        // Перетасовка Фишера–Йетса поверх копии каталога
+        private void Shuffle<T>(List<T> list)
+        {
+            for (int i = list.Count - 1; i > 0; i--)
+            {
+                int j = rng.Next(i + 1);
+                T tmp = list[i];
+                list[i] = list[j];
+                list[j] = tmp;
+            }
+        }
+
+        private float NextTilt()
+        {
+            return rng.Next(-350, 351) / 100f; // наклон карточки ±3.5 градуса
+        }
+
+        // Заполнить карточку содержимым слота (пустое место — карточка убирается)
+        private void RedrawCard(ShelfSlot slot)
+        {
+            bool hasItem = slot.Building != null || slot.Item != null;
+            slot.Card.gameObject.SetActive(hasItem);
+            if (!hasItem) return;
+
+            slot.NameText.text = slot.Title;
+            slot.DescText.text = slot.Description;
+            slot.LetterText.text = Letter(slot.Title);
+            slot.TagText.text = slot.Price + " зол.";
+            slot.Group.alpha = 1f;
+            slot.SoldMark.SetActive(false);
+            slot.Button.interactable = true;
+        }
+
+        private static string Letter(string title)
+        {
+            return string.IsNullOrEmpty(title) ? "?" : title.Substring(0, 1);
+        }
+
+        // --- раскладка интерфейса под размер экрана ---
+
+        // Размер canvas в его единицах. У overlay-канваса корневой RectTransform равен
+        // экрану, поделённому на масштаб CanvasScaler.
+        private Vector2 CanvasSize()
+        {
+            if (canvasRect != null)
+            {
+                Rect r = canvasRect.rect;
+                if (r.width > 1f && r.height > 1f) return r.size;
+            }
+
+            float scale = shopCanvas != null && shopCanvas.scaleFactor > 0f ? shopCanvas.scaleFactor : 1f;
+            return new Vector2(Screen.width / scale, Screen.height / scale);
+        }
+
+        // Разложить лавку под текущий размер экрана. Панель занимает почти всю высоту,
+        // ширина — не больше MaxPanelWidth; все размеры макета умножаются на
+        // k = ширина панели / DesignWidth. Карточки делят ширину полки поровну, а их
+        // высоту ограничивает место между подписью полки и доской.
+        private void ApplyLayout(Vector2 canvasSize)
+        {
+            laidOutFor = canvasSize;
+
+            float w = Mathf.Clamp(Mathf.Min(MaxPanelWidth, canvasSize.x - EdgeMargin), MinPanelWidth, MaxPanelWidth);
+            float panelHeight = canvasSize.y - PanelTopMargin - PanelBottomMargin;
+            // Масштаб макета ограничен и шириной, и высотой: на низком окне панель
+            // сужается, чтобы обе полки с карточками поместились, а не сплющились
+            float k = Mathf.Min(w / DesignWidth, panelHeight / DesignFitHeight);
+            w = DesignWidth * k;
+
+            // Панель прижата к левому краю и тянется почти на всю высоту экрана.
+            // Выезд — сдвиг anchoredPosition.x между hiddenPosition и shownPosition.
+            panel.offsetMin = new Vector2(0f, PanelBottomMargin);
+            panel.offsetMax = new Vector2(w, -PanelTopMargin);
+            shownPosition = panel.anchoredPosition;
+            hiddenPosition = shownPosition - new Vector2(w + 2f, 0f); // за левым краем, ярлык остаётся виден
+            if (!isOpen) panel.anchoredPosition = hiddenPosition;
+
+            float innerWidth = w - 2f * SidePadding * k;
+
+            // Шапка: название слева, золото справа
+            Pin(titleText.rectTransform, new Vector2(0f, 1f), new Vector2(24f * k, -18f * k), new Vector2(innerWidth * 0.5f, 48f * k));
+            titleText.fontSize = Mathf.RoundToInt(34f * k);
+            Pin(goldText.rectTransform, new Vector2(1f, 1f), new Vector2(-20f * k, -22f * k), new Vector2(innerWidth * 0.5f, 40f * k));
+            goldText.fontSize = Mathf.RoundToInt(26f * k);
+
+            // Полки делят высоту между шапкой и строкой-статусом
+            float shelfHeight = (panelHeight - (HeaderHeight + ShelfGap + StatusRow) * k) / 2f;
+            float cardWidth = (innerWidth - 2f * SlotGap * k) / SlotsPerShelf;
+            float cardHeight = Mathf.Min(cardWidth * CardAspect, shelfHeight - (CaptionRow + PlankHeight + 12f) * k);
+
+            for (int s = 0; s < ShelfCount; s++)
+            {
+                float top = HeaderHeight * k + s * (shelfHeight + ShelfGap * k);
+                RectTransform area = shelfAreas[s];
+                area.offsetMin = new Vector2(SidePadding * k, -(top + shelfHeight));
+                area.offsetMax = new Vector2(-SidePadding * k, -top);
+
+                // Подпись полки слева, пояснение — на той же строке справа
+                Text caption = captions[s];
+                Pin(caption.rectTransform, new Vector2(0f, 1f), new Vector2(2f * k, -2f * k), new Vector2(innerWidth * 0.5f, CaptionRow * k));
+                caption.fontSize = Mathf.RoundToInt(21f * k);
+
+                Text hint = hints[s];
+                Pin(hint.rectTransform, new Vector2(1f, 1f), new Vector2(-2f * k, -5f * k), new Vector2(innerWidth * 0.5f, 22f * k));
+                hint.fontSize = Mathf.RoundToInt(14f * k);
+
+                // Доска прижата к НИЖНЕМУ краю полки: якоря по нижней грани, высота — PlankHeight
+                RectTransform plankRect = planks[s];
+                plankRect.anchorMin = new Vector2(0f, 0f);
+                plankRect.anchorMax = new Vector2(1f, 0f);
+                plankRect.pivot = new Vector2(0.5f, 0f);
+                plankRect.anchoredPosition = Vector2.zero;
+                plankRect.sizeDelta = new Vector2(16f * k, PlankHeight * k);
+
+                // Карточки стоят на доске, поровну по ширине полки
+                ShelfSlot[] row = shelfSlots[s];
+                for (int i = 0; i < row.Length; i++)
+                {
+                    row[i].Root.anchoredPosition = new Vector2(cardWidth / 2f + i * (cardWidth + SlotGap * k), PlankHeight * k);
+                    row[i].Root.sizeDelta = new Vector2(cardWidth, cardHeight);
+                    LayoutCard(row[i], cardWidth, cardHeight);
+                }
+            }
+
+            // Строка под полками: чем закончилась последняя покупка
+            Pin(statusText.rectTransform, new Vector2(0f, 0f), new Vector2(24f * k, 10f * k), new Vector2(w - 48f * k, 26f * k));
+            statusText.fontSize = Mathf.RoundToInt(17f * k);
+        }
+
+        // Внутренности карточки — в долях её ширины c: плашка с буквой сверху, под ней
+        // название и описание, бирка свисает с нижнего края.
+        private void LayoutCard(ShelfSlot slot, float c, float h)
+        {
+            slot.Card.sizeDelta = new Vector2(c, h);
+
+            float inset = Mathf.Max(2f, c * 0.02f); // кромка видна по контуру
+            Stretch(slot.Face, inset, inset, inset, inset);
+
+            Pin(slot.Plaque, new Vector2(0.5f, 1f), new Vector2(0f, -c * 0.07f), new Vector2(c * 0.36f, c * 0.36f));
+            slot.LetterText.fontSize = Mathf.RoundToInt(c * 0.18f);
+
+            // Длинные названия сжимаются под ширину карточки
+            Pin(slot.NameText.rectTransform, new Vector2(0.5f, 1f), new Vector2(0f, -c * 0.47f), new Vector2(c * 0.86f, c * 0.17f));
+            slot.NameText.resizeTextForBestFit = true;
+            slot.NameText.resizeTextMaxSize = Mathf.RoundToInt(c * 0.115f);
+            slot.NameText.resizeTextMinSize = Mathf.RoundToInt(c * 0.085f);
+
+            float descHeight = Mathf.Max(c * 0.2f, h - c * 0.71f);
+            Pin(slot.DescText.rectTransform, new Vector2(0.5f, 0f), new Vector2(0f, c * 0.06f), new Vector2(c * 0.86f, descHeight));
+            slot.DescText.fontSize = Mathf.RoundToInt(c * 0.082f);
+
+            Pin(slot.Tag, new Vector2(0.5f, 0f), new Vector2(0f, -c * 0.12f), new Vector2(c * 0.6f, c * 0.2f));
+            slot.TagText.fontSize = Mathf.RoundToInt(c * 0.1f);
+
+            slot.SoldText.fontSize = Mathf.RoundToInt(c * 0.15f);
+        }
+
+        // --- постройка интерфейса (иерархия; размеры задаёт ApplyLayout) ---
+
+        // Холст, панель с ярлыком, шапка с золотом, две полки и строка-статус.
         private void BuildPanel()
         {
             var canvasGO = new GameObject("ShopCanvas");
             canvasGO.transform.SetParent(transform, false);
-            var canvas = canvasGO.AddComponent<Canvas>();
-            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-            canvas.sortingOrder = CanvasOrder;
+            shopCanvas = canvasGO.AddComponent<Canvas>();
+            shopCanvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            shopCanvas.sortingOrder = CanvasOrder;
+            canvasRect = canvasGO.GetComponent<RectTransform>();
 
             var scaler = canvasGO.AddComponent<CanvasScaler>();
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
@@ -193,17 +510,11 @@ namespace Stokehold
             scaler.matchWidthOrHeight = 0.5f;
             canvasGO.AddComponent<GraphicRaycaster>();
 
-            // Панель прижата к левому краю и тянется почти на всю высоту экрана.
-            // Выезд — сдвиг anchoredPosition.x между hiddenPosition и shownPosition.
             var panelImage = CreateImage(canvasGO.transform, "Panel", PanelColor);
             panel = panelImage.rectTransform;
             panel.anchorMin = new Vector2(0f, 0f);
             panel.anchorMax = new Vector2(0f, 1f);
             panel.pivot = new Vector2(0f, 0f);
-            panel.offsetMin = new Vector2(0f, PanelBottomMargin);
-            panel.offsetMax = new Vector2(PanelWidth, -PanelTopMargin);
-            shownPosition = panel.anchoredPosition;
-            hiddenPosition = shownPosition - new Vector2(PanelWidth + 2f, 0f); // за левым краем, ярлык остаётся виден
 
             // Ярлык торчит СНАРУЖИ правого края панели: при открытой панели висит над
             // столом у её правого края, при спрятанной — остаётся прижатым к левому
@@ -227,201 +538,258 @@ namespace Stokehold
             tabLabelRect.sizeDelta = new Vector2(190f, TabWidth);
             tabLabelRect.localEulerAngles = new Vector3(0f, 0f, 90f);
 
-            // Шапка: название слева, золото справа
-            Text title = CreateText(panel, "Title", "МАГАЗИН", 34, FontStyle.Bold, AccentColor, TextAnchor.MiddleLeft);
-            Pin(title.rectTransform, new Vector2(0f, 1f), new Vector2(24f, -18f), new Vector2(300f, 48f));
-
+            titleText = CreateText(panel, "Title", "МАГАЗИН", 34, FontStyle.Bold, AccentColor, TextAnchor.MiddleLeft);
             goldText = CreateText(panel, "Gold", "", 26, FontStyle.Bold, GoldColor, TextAnchor.MiddleRight);
-            Pin(goldText.rectTransform, new Vector2(1f, 1f), new Vector2(-20f, -22f), new Vector2(220f, 40f));
 
-            // Строка под списком: чем закончилась последняя покупка
-            statusText = CreateText(panel, "Status", "", 18, FontStyle.Normal, MutedColor, TextAnchor.MiddleLeft);
-            Pin(statusText.rectTransform, new Vector2(0f, 0f), new Vector2(24f, 10f), new Vector2(PanelWidth - 48f, 28f));
+            BuildShelf(0, "BuildingShelf", "Постройки", "карта уходит в колоду", true);
+            BuildShelf(1, "PassiveShelf", "Пассивки", "действуют до конца партии", false);
 
-            BuildList();
+            statusText = CreateText(panel, "Status", "", 17, FontStyle.Normal, MutedColor, TextAnchor.MiddleLeft);
+            statusText.horizontalOverflow = HorizontalWrapMode.Overflow;
         }
 
-        // Список товаров: прокручивается колесом мыши и перетаскиванием.
-        private void BuildList()
+        private void OnTabClicked()
         {
-            var scrollGO = new GameObject("Scroll");
-            scrollGO.transform.SetParent(panel, false);
-            var scroll = scrollGO.AddComponent<ScrollRect>();
-            scroll.horizontal = false;
-            scroll.movementType = ScrollRect.MovementType.Clamped;
-            scroll.scrollSensitivity = 30f;
-            RectTransform scrollRect = scrollGO.GetComponent<RectTransform>();
-            Stretch(scrollRect, 14f, 44f, 14f, 72f);
-
-            // Рамка просмотра обрезает строки, которые не поместились
-            var viewportImage = CreateImage(scrollRect, "Viewport", new Color(0f, 0f, 0f, 0.22f));
-            RectTransform viewport = viewportImage.rectTransform;
-            Stretch(viewport, 0f, 0f, 12f, 0f); // справа место под полосу прокрутки
-            viewport.gameObject.AddComponent<RectMask2D>();
-
-            // Тонкая полоса прокрутки справа; сама прячется, когда весь список помещается
-            var trackImage = CreateImage(scrollRect, "Scrollbar", new Color(0f, 0f, 0f, 0.3f));
-            RectTransform track = trackImage.rectTransform;
-            track.anchorMin = new Vector2(1f, 0f);
-            track.anchorMax = Vector2.one;
-            track.pivot = new Vector2(1f, 0.5f);
-            track.anchoredPosition = Vector2.zero;
-            track.sizeDelta = new Vector2(10f, 0f);
-
-            var handleImage = CreateImage(track, "Handle", AccentColor);
-            RectTransform handle = handleImage.rectTransform;
-            handle.anchorMin = Vector2.zero;
-            handle.anchorMax = Vector2.one;
-            handle.offsetMin = handle.offsetMax = Vector2.zero; // длину ползунка Scrollbar задаёт якорями сам
-
-            var scrollbar = trackImage.gameObject.AddComponent<Scrollbar>();
-            scrollbar.navigation = NoNavigation;
-            scrollbar.handleRect = handleImage.rectTransform;
-            scrollbar.targetGraphic = handleImage;
-            scrollbar.direction = Scrollbar.Direction.BottomToTop;
-            scroll.verticalScrollbar = scrollbar;
-            scroll.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.AutoHide;
-
-            // Содержимое: столбец строк, высоту задаёт ContentSizeFitter
-            var contentGO = new GameObject("Content");
-            contentGO.transform.SetParent(viewport, false);
-            var layout = contentGO.AddComponent<VerticalLayoutGroup>();
-            layout.spacing = 6f;
-            layout.padding = new RectOffset(8, 8, 8, 8);
-            layout.childControlWidth = true;
-            layout.childControlHeight = true;
-            layout.childForceExpandWidth = true;
-            layout.childForceExpandHeight = false;
-            contentGO.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
-            contentRoot = contentGO.GetComponent<RectTransform>();
-            contentRoot.anchorMin = new Vector2(0f, 1f);
-            contentRoot.anchorMax = Vector2.one;
-            contentRoot.pivot = new Vector2(0.5f, 1f);
-            contentRoot.anchoredPosition = Vector2.zero;
-            contentRoot.sizeDelta = Vector2.zero;
-
-            scroll.viewport = viewport;
-            scroll.content = contentRoot;
+            Toggle();
         }
 
-        // Заполнить список: сначала постройки из каталога, потом пассивки.
-        private void BuildOffers()
+        // Одна полка: подпись с пояснением, деревянная доска и SlotsPerShelf мест под
+        // карточки. typeof(RectTransform) в конструкторе обязателен: у нового GameObject
+        // обычный Transform, GetComponent<RectTransform>() вернул бы null.
+        private void BuildShelf(int index, string objectName, string caption, string hint, bool buildingShelf)
         {
-            var buildings = new List<BuildingData>();
-            foreach (BuildingData data in BuildingCatalogAsset.Load())
-                if (data != null) buildings.Add(data);
+            var areaGO = new GameObject(objectName, typeof(RectTransform));
+            areaGO.transform.SetParent(panel, false);
+            RectTransform area = areaGO.GetComponent<RectTransform>();
+            area.anchorMin = new Vector2(0f, 1f);
+            area.anchorMax = new Vector2(1f, 1f);
+            area.pivot = new Vector2(0.5f, 1f);
+            shelfAreas[index] = area;
 
-            var items = new List<ItemData>();
-            foreach (ItemData item in PassiveCatalogAsset.Load())
-                if (item != null) items.Add(item);
+            captions[index] = CreateText(area, "Caption", caption, 21, FontStyle.Bold, AccentColor, TextAnchor.MiddleLeft);
+            hints[index] = CreateText(area, "Hint", hint, 14, FontStyle.Normal, MutedColor, TextAnchor.MiddleRight);
 
-            if (buildings.Count > 0)
-            {
-                AddHeader("Постройки — карта уходит в колоду");
-                foreach (BuildingData data in buildings) offers.Add(CreateOffer(data, null));
-            }
-            if (items.Count > 0)
-            {
-                AddHeader("Пассивки — до конца партии");
-                foreach (ItemData item in items) offers.Add(CreateOffer(null, item));
-            }
+            Image plankImage = CreateImage(area, "Plank", Color.white);
+            plankImage.sprite = Plank;
+            plankImage.type = Image.Type.Simple; // спрайт доски без рамок — тянется целиком
+            plankImage.raycastTarget = false;
+            planks[index] = plankImage.rectTransform;
+
+            var row = new ShelfSlot[SlotsPerShelf];
+            for (int i = 0; i < SlotsPerShelf; i++)
+                row[i] = CreateSlot(area, buildingShelf);
+            shelfSlots[index] = row;
         }
 
-        private void AddHeader(string caption)
+        // Карточка товара: тёмная кромка, пергамент, латунная плашка с первой буквой
+        // названия (иконок в ассетах пока нет), название, описание и бирка с ценой.
+        // Клик по карточке — покупка.
+        private ShelfSlot CreateSlot(Transform shelf, bool buildingShelf)
         {
-            Text header = CreateText(contentRoot, "Header", caption, 20, FontStyle.Bold, AccentColor, TextAnchor.MiddleLeft);
-            header.gameObject.AddComponent<LayoutElement>().preferredHeight = 34f;
-        }
+            var slot = new ShelfSlot { IsBuildingShelf = buildingShelf };
 
-        // Строка товара: иконка, название, описание, цена и кнопка "Купить".
-        private Offer CreateOffer(BuildingData building, ItemData item)
-        {
-            bool isBuilding = building != null;
-            string title = isBuilding ? building.DisplayName : item.DisplayName;
-            string description = isBuilding ? building.Description : item.Description;
-            Sprite icon = isBuilding ? building.Icon : item.Icon;
+            GameObject rootGO = new GameObject("Slot", typeof(RectTransform));
+            rootGO.transform.SetParent(shelf, false);
+            RectTransform root = rootGO.GetComponent<RectTransform>();
+            root.anchorMin = root.anchorMax = new Vector2(0f, 0f);
+            root.pivot = new Vector2(0.5f, 0f);
+            slot.Root = root;
 
-            var rowImage = CreateImage(contentRoot, "Offer_" + title, RowColor);
-            RectTransform row = rowImage.rectTransform;
-            row.gameObject.AddComponent<LayoutElement>().preferredHeight = RowHeight;
+            GameObject cardGO = new GameObject("Card", typeof(RectTransform));
+            cardGO.transform.SetParent(rootGO.transform, false);
+            RectTransform card = cardGO.GetComponent<RectTransform>();
+            card.anchorMin = card.anchorMax = card.pivot = new Vector2(0.5f, 0f);
+            slot.Card = card;
 
-            // Иконка слева; если спрайта нет — плашка с первой буквой названия, как в PassiveBar
-            var iconImage = CreateImage(row, "Icon", AccentColor);
-            iconImage.raycastTarget = false;
-            Pin(iconImage.rectTransform, new Vector2(0f, 0.5f), new Vector2(10f, 0f), new Vector2(60f, 60f));
-            if (icon != null)
-            {
-                iconImage.sprite = icon;
-                iconImage.color = Color.white;
-                iconImage.preserveAspect = true;
-            }
-            else
-            {
-                CreateText(iconImage.rectTransform, "Letter", Letter(title), 32, FontStyle.Bold, InkColor, TextAnchor.MiddleCenter);
-            }
+            Image rim = cardGO.AddComponent<Image>(); // тёмная кромка по контуру
+            rim.sprite = Shape;
+            rim.type = Image.Type.Sliced;
+            rim.color = buildingShelf ? BuildingRim : PassiveRim;
 
-            // Название сверху, описание под ним; справа место для цены и кнопки
-            Text nameText = CreateText(row, "Name", title, 23, FontStyle.Bold, TextColor, TextAnchor.MiddleLeft);
-            Stretch(nameText.rectTransform, 82f, 54f, 128f, 6f);
+            Image face = CreateImage(cardGO.transform, "Face", buildingShelf ? BuildingFace : PassiveFace);
+            slot.Face = face.rectTransform;
 
-            Text descriptionText = CreateText(row, "Description", description, 16, FontStyle.Normal, MutedColor, TextAnchor.UpperLeft);
-            Stretch(descriptionText.rectTransform, 82f, 7f, 128f, 41f);
+            Image plaque = CreateImage(cardGO.transform, "Plaque", AccentColor);
+            slot.Plaque = plaque.rectTransform;
+            slot.LetterText = CreateText(plaque.rectTransform, "Letter", "?", 26, FontStyle.Bold, InkColor, TextAnchor.MiddleCenter);
 
-            Text priceText = CreateText(row, "Price", "", 19, FontStyle.Bold, GoldColor, TextAnchor.MiddleRight);
-            Pin(priceText.rectTransform, new Vector2(1f, 1f), new Vector2(-10f, -6f), new Vector2(108f, 26f));
+            slot.NameText = CreateText(cardGO.transform, "Name", "", 17, FontStyle.Bold, InkColor, TextAnchor.MiddleCenter);
+            slot.DescText = CreateText(cardGO.transform, "Description", "", 12, FontStyle.Normal, InkMuted, TextAnchor.UpperCenter);
 
-            Button buyButton = CreateButton(row, "Buy", "Купить", out Text buyLabel);
-            Pin((RectTransform)buyButton.transform, new Vector2(1f, 0f), new Vector2(-10f, 26f), new Vector2(108f, 32f));
+            Image tag = CreateImage(cardGO.transform, "Tag", TagColor);
+            slot.Tag = tag.rectTransform;
+            slot.TagText = CreateText(tag.rectTransform, "Caption", "", 15, FontStyle.Bold, InkColor, TextAnchor.MiddleCenter);
 
-            Text noteText = CreateText(row, "Note", "", 15, FontStyle.Normal, MutedColor, TextAnchor.MiddleRight);
-            Pin(noteText.rectTransform, new Vector2(1f, 0f), new Vector2(-10f, 6f), new Vector2(108f, 18f));
-
-            var offer = new Offer
-            {
-                Building = building,
-                Item = item,
-                BuyButton = buyButton,
-                BuyLabel = buyLabel,
-                PriceText = priceText,
-                NoteText = noteText
-            };
-            priceText.text = offer.Price + " зол.";
-            buyButton.onClick.AddListener(() => Buy(offer));
-            return offer;
-        }
-
-        // Кнопка: латунная плашка с тёмной надписью. Прямоугольник задаёт вызывающий.
-        private Button CreateButton(Transform parent, string name, string caption, out Text captionText)
-        {
-            var image = CreateImage(parent, name, AccentColor);
-            var button = image.gameObject.AddComponent<Button>();
-            button.targetGraphic = image;
+            var button = cardGO.AddComponent<Button>();
+            button.targetGraphic = face;
             button.navigation = NoNavigation;
-
-            ColorBlock colors = button.colors;
-            colors.highlightedColor = new Color(1.15f, 1.15f, 1.15f, 1f);
-            colors.pressedColor = new Color(0.78f, 0.78f, 0.78f, 1f);
-            colors.disabledColor = new Color(0.55f, 0.55f, 0.55f, 0.6f);
+            var colors = button.colors;
+            colors.highlightedColor = new Color(1.06f, 1.06f, 1.06f, 1f);
+            colors.pressedColor = new Color(0.82f, 0.82f, 0.82f, 1f);
+            colors.disabledColor = new Color(0.72f, 0.72f, 0.72f, 1f);
             button.colors = colors;
+            button.onClick.AddListener(() => Buy(slot)); // клик по карточке — покупка
+            slot.Button = button;
 
-            captionText = CreateText(image.rectTransform, "Caption", caption, 18, FontStyle.Bold, InkColor, TextAnchor.MiddleCenter);
-            captionText.horizontalOverflow = HorizontalWrapMode.Overflow; // подпись всегда в одну строку
-            return button;
+            // При наведении карточка приподнимается над полкой
+            cardGO.AddComponent<ShelfCard>().Init(card, slot);
+            slot.Group = cardGO.AddComponent<CanvasGroup>();
+
+            // Табличка "ПРОДАНО" накрывает карточку целиком, когда товар купили.
+            // Добавляется последней — рисуется поверх остального.
+            GameObject soldGO = new GameObject("Sold", typeof(RectTransform));
+            soldGO.transform.SetParent(cardGO.transform, false);
+            RectTransform soldRect = soldGO.GetComponent<RectTransform>();
+            soldRect.anchorMin = Vector2.zero;
+            soldRect.anchorMax = Vector2.one;
+            soldRect.offsetMin = soldRect.offsetMax = Vector2.zero;
+            Image soldImage = CreateImage(soldGO.transform, "Shade", SoldColor);
+            soldImage.raycastTarget = false;
+            Text soldText = CreateText(soldGO.transform, "Caption", "ПРОДАНО", 22, FontStyle.Bold, MutedColor, TextAnchor.MiddleCenter);
+            soldText.rectTransform.localEulerAngles = new Vector3(0f, 0f, -8f);
+            slot.SoldMark = soldGO;
+            slot.SoldText = soldText;
+
+            return slot;
         }
 
-        private static string Letter(string title)
+        // Наведение на товар: карточка чуть приподнимается над полкой (если её можно купить)
+        private class ShelfCard : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler
         {
-            return string.IsNullOrEmpty(title) ? "?" : title.Substring(0, 1);
+            private RectTransform card;
+            private ShelfSlot slot;
+            private float liftedBy;
+
+            public void Init(RectTransform cardRect, ShelfSlot owner)
+            {
+                card = cardRect;
+                slot = owner;
+            }
+
+            public void OnPointerEnter(PointerEventData eventData)
+            {
+                if (card == null || slot == null || liftedBy > 0f) return;
+                if (slot.Sold || (slot.Button != null && !slot.Button.interactable)) return;
+                liftedBy = card.sizeDelta.x * 0.04f;
+                card.anchoredPosition += new Vector2(0f, liftedBy);
+            }
+
+            public void OnPointerExit(PointerEventData eventData)
+            {
+                PutDown();
+            }
+
+            private void OnDisable()
+            {
+                PutDown();
+            }
+
+            private void PutDown()
+            {
+                if (card == null || liftedBy <= 0f) return;
+                card.anchoredPosition -= new Vector2(0f, liftedBy);
+                liftedBy = 0f;
+            }
         }
 
-        private static Image CreateImage(Transform parent, string name, Color color)
+        // --- спрайты ---
+
+        // Белый скруглённый прямоугольник: тонируется Image.color под любой материал
+        // лавки (карточки, бирки, плашки, табличка). Рамка спрайта позволяет резать
+        // его (Image.Type.Sliced) на любые размеры без сплющенных углов.
+        private Sprite Shape
         {
-            var go = new GameObject(name);
+            get
+            {
+                if (shape == null) shape = MakeRoundedSprite(64, 14);
+                return shape;
+            }
+        }
+
+        private Sprite Plank
+        {
+            get
+            {
+                if (plank == null) plank = MakePlankSprite();
+                return plank;
+            }
+        }
+
+        private Image CreateImage(Transform parent, string objectName, Color color)
+        {
+            var go = new GameObject(objectName);
             go.transform.SetParent(parent, false);
             var image = go.AddComponent<Image>();
+            image.sprite = Shape;
+            image.type = Image.Type.Sliced;
             image.color = color;
             return image;
         }
+
+        // Скруглённый прямоугольник со сглаженным краем: расстояние до границы
+        // считается по формуле, альфа на границе размывается на один пиксель.
+        private static Sprite MakeRoundedSprite(int size, int radius)
+        {
+            var texture = new Texture2D(size, size, TextureFormat.RGBA32, true);
+            texture.wrapMode = TextureWrapMode.Clamp;
+            texture.filterMode = FilterMode.Bilinear;
+
+            var pixels = new Color[size * size];
+            float half = size / 2f;
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    float px = Mathf.Abs(x + 0.5f - half) - (half - radius);
+                    float py = Mathf.Abs(y + 0.5f - half) - (half - radius);
+                    float outside = Mathf.Sqrt(Mathf.Max(px, 0f) * Mathf.Max(px, 0f) + Mathf.Max(py, 0f) * Mathf.Max(py, 0f));
+                    float dist = outside + Mathf.Min(Mathf.Max(px, py), 0f) - radius;
+                    float alpha = Mathf.Clamp01(0.5f - dist);
+                    pixels[y * size + x] = new Color(1f, 1f, 1f, alpha);
+                }
+            }
+
+            texture.SetPixels(pixels);
+            texture.Apply(true);
+            return Sprite.Create(texture, new Rect(0f, 0f, size, size), new Vector2(0.5f, 0.5f), 100f, 0u,
+                                 SpriteMeshType.FullRect, new Vector4(radius, radius, radius, radius));
+        }
+
+        // Доска полки: волокна вдоль длины, светлее сверху (падает свет), темнее
+        // передний край. Детерминированный seed — доска одинаковая при каждом запуске.
+        private static Sprite MakePlankSprite()
+        {
+            const int width = 128;
+            const int height = 16;
+            var texture = new Texture2D(width, height, TextureFormat.RGBA32, true);
+            texture.wrapMode = TextureWrapMode.Clamp;
+            texture.filterMode = FilterMode.Bilinear;
+
+            var baseColor = new Color(0.44f, 0.30f, 0.18f);
+            var litColor = new Color(0.58f, 0.43f, 0.26f);
+            var edgeColor = new Color(0.28f, 0.19f, 0.11f);
+            var rnd = new System.Random(20261209);
+
+            var pixels = new Color[width * height];
+            for (int y = 0; y < height; y++)
+            {
+                for (int x = 0; x < width; x++)
+                {
+                    float grain = 0.88f + 0.12f * Mathf.Sin((y + Mathf.Sin(x * 0.09f) * 1.6f) * 0.9f)
+                                        + 0.05f * (float)rnd.NextDouble();
+                    Color color = baseColor * grain;
+                    if (y >= height - 4) color = litColor * grain;  // верхняя грань ловит свет
+                    else if (y <= 2) color = edgeColor * grain;     // передний край в тени
+                    pixels[y * width + x] = color;
+                }
+            }
+
+            texture.SetPixels(pixels);
+            texture.Apply(true);
+            return Sprite.Create(texture, new Rect(0f, 0f, width, height), new Vector2(0.5f, 0.5f), 100f);
+        }
+
+        // --- мелочи ---
 
         // Надпись, по умолчанию растянутая на всю область родителя. Клики не перехватывает.
         private static Text CreateText(Transform parent, string name, string content, int fontSize,

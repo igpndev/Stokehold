@@ -140,13 +140,22 @@ public class TurnSystem : MonoBehaviour
         return true;
     }
 
-    // Сколько копий постройки в колоде (добор + рука + сброс) — для подписи в магазине.
+    // Сколько копий постройки во ВСЕЙ колоде (добор + рука + сброс) — для магазина.
     public int CountCopies(BuildingData data)
     {
         int count = 0;
         CountCopies(deck.DrawPile, data, ref count);
         CountCopies(deck.Hand, data, ref count);
         CountCopies(deck.DiscardPile, data, ref count);
+        return count;
+    }
+
+    // Сколько копий постройки прямо сейчас в стопке добора — рука и сброс не считаются.
+    // Уменьшается при каждом доборе, растёт при перетасовке сброса обратно в добор.
+    public int CountInDrawPile(BuildingData data)
+    {
+        int count = 0;
+        CountCopies(deck.DrawPile, data, ref count);
         return count;
     }
 

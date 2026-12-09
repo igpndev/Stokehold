@@ -1,3 +1,4 @@
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
@@ -141,9 +142,18 @@ public class CardSpawner : MonoBehaviour
 
         // Магазин: панель слева. Продаёт постройки (карта уходит в сброс колоды) и
         // пассивки (в инвентарь) за золото; сам открывается в конце раунда.
+        // Лавка — надстройка над партией: если в ней что-то сломается, партия
+        // продолжается без неё (рука, доска и ходы не должны зависеть от UI).
         var shopGO = new GameObject("Shop");
         shopGO.transform.SetParent(transform, false);
-        shopGO.AddComponent<ShopUI>().Setup(turns, passives);
+        try
+        {
+            shopGO.AddComponent<ShopUI>().Setup(turns, passives);
+        }
+        catch (Exception e)
+        {
+            Debug.LogError($"CardSpawner: магазин не собрался, партия продолжится без него: {e}");
+        }
 
         // Тултип-подсказка: создаём заранее, чтобы при первом наведении не создавать
         // Canvas синхронно (может дать лаг первого наведения). Сразу скрыт.
