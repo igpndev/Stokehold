@@ -167,6 +167,18 @@ public class CardSpawner : MonoBehaviour
         // Canvas синхронно (может дать лаг первого наведения). Сразу скрыт.
         BoardTooltip.Ensure();
 
+        // Экран победы/поражения: слушает QuotaFailed и GameWon у TurnSystem.
+        try
+        {
+            var gameOverGO = new GameObject("GameOverUI");
+            gameOverGO.transform.SetParent(transform, false);
+            gameOverGO.AddComponent<GameOverUI>().Setup(turns);
+        }
+        catch (Exception e)
+        {
+            Debug.LogError($"CardSpawner: экран конца партии не собрался: {e}");
+        }
+
         session = CardDragSession.Ensure();
         session.Configure(grid, gridView, surface.TopBounds.max.y, transform, turns, hand);
 

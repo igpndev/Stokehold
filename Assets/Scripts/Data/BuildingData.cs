@@ -17,7 +17,7 @@ namespace Stokehold
         [SerializeField] private float modelYaw; // поворот модели вокруг вертикали, градусы (чтобы фронт смотрел на игрока)
 
         [Header("Neighbors")]
-        [SerializeField, Min(1)] private int radius = 1;
+        [SerializeField, Min(0)] private int radius = 1;
         [SerializeField] private RadiusShape radiusShape = RadiusShape.Circle;
 
         [Header("Timing")]
