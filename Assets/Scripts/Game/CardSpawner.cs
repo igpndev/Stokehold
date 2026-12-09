@@ -15,6 +15,10 @@ using Stokehold.Core;
 // применяет пассивки в конце хода/раунда. Рядом со счётчиком хода поднимается
 // PassiveBar (UI в правом верхнем углу): он слушает inventory.Changed и сам
 // перерисовывается, когда пассивку купят в магазине или выдадут dev-ключом "P".
+//
+// Колода (commit "deck view"): слева от руки появляется стопка карт — это колода
+// игрока. По клику открывается панель DeckView со списком всех построек в колоде.
+// Создаётся после TurnSystem, потому что колода живёт там (TurnSystem.Cards).
 public class CardSpawner : MonoBehaviour
 {
     [Header("Стол")]
@@ -34,7 +38,7 @@ public class CardSpawner : MonoBehaviour
     [Header("Доска")]
     [SerializeField] private float boardWidthFraction = 0.6f;  // ширина доски = ширина столешницы * этот множитель
     [SerializeField] private int gridColumns = 6;              // клеток по ширине доски
-    [SerializeField] private int gridRows = 6;                 // клеток по глубине доски
+    [SerializeField] private int gridRows = 6;                 // клеток по глубине доска
 
     [Header("Пассивки")]
     [SerializeField] private int passiveSlots = 5;             // сколько слотов пассивок у игрока
@@ -140,6 +144,10 @@ public class CardSpawner : MonoBehaviour
         var bar = barGO.AddComponent<PassiveBar>();
         bar.Setup(passives);
 
+        // Колода на столе: стопка карт слева от руки, по клику — панель со списком
+        // построек в колоде. Создаётся после TurnSystem — там живёт Deck.
+        BuildDeckView(turns.Cards);
+
         // Магазин: панель слева. Продаёт постройки (карта уходит в сброс колоды) и
         // пассивки (в инвентарь) за золото; сам открывается в конце раунда.
         // Лавка — надстройка над партией: если в ней что-то сломается, партия
@@ -163,6 +171,31 @@ public class CardSpawner : MonoBehaviour
         session.Configure(grid, gridView, surface.TopBounds.max.y, transform, turns, hand);
 
         turns.Begin(); // первая рука
+    }
+
+    // Стопка колоды слева от руки. Размер — как у карты, позиция — у левого
+    // края ряда руки с отступом в одну карту. Лежит на поверхности стола,
+    // как и карты.
+    private void BuildDeckView(Stokehold.Core.Deck deck)
+    {
+        if (deck == null) return;
+        try
+        {
+            // Где стопка: левее руки на (handSize/2 + 1) промежутков.
+            int handCount = HandSize;
+            float handHalfWidth = (handCount - 1) * 0.5f * (cardSize.x * 1.15f);
+            float deckOffset = handHalfWidth + cardSize.x * 1.4f; // отступ: 1.4 ширины карты от края руки
+            Vector3 deckPos = new Vector3(handCenter.x - deckOffset, handCenter.y, handCenter.z);
+
+            var deckGO = new GameObject("DeckView");
+            deckGO.transform.SetParent(transform, false);
+            var deckView = deckGO.AddComponent<DeckView>();
+            deckView.Setup(deck, deckPos, cardSize, transform);
+        }
+        catch (Exception e)
+        {
+            Debug.LogError($"CardSpawner: DeckView не собрался, партия продолжится без него: {e}");
+        }
     }
 
     // Добранные карты рождаются в центре руки, и Hand плавно разводит их по местам.
